@@ -56,7 +56,7 @@ func RegisterHandlers(mux *http.ServeMux, eng *engine.ScraperEngine, syncMgr *en
 		writeJSON(w, http.StatusOK, map[string]any{
 			"status":         "healthy",
 			"service":        "kv-scraper",
-			"version":        "1.0.1",
+			"version":        "1.0.2",
 			"totalSources":   len(sources),
 			"enabledSources": enabledCount,
 			"authRequired":   adminToken != "",
@@ -79,7 +79,7 @@ func RegisterHandlers(mux *http.ServeMux, eng *engine.ScraperEngine, syncMgr *en
 		writeJSON(w, http.StatusOK, model.Manifest{
 			ID:           "kv-scraper-external",
 			Name:         "KV Scraper External Addon",
-			Version:      "1.0.1",
+			Version:      "1.0.2",
 			Description:  "Standalone generic REST JSON scraper microservice. User-injected sources are queried per-request while the client handles deduplication and playback.",
 			Capabilities: []string{"movie", "catalog", "search"},
 			SourceCount:  len(eng.Store().Enabled()),

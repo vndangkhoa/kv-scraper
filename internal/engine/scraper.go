@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -77,6 +78,7 @@ func (e *ScraperEngine) ValidateSource(src model.SourceConfig) error {
 		src.Endpoints.CategoryURL,
 		src.Endpoints.SearchURL,
 		src.Endpoints.DetailURL,
+		src.Endpoints.EpisodeDetailURL,
 		src.Endpoints.GenresURL,
 		src.Endpoints.CountriesURL,
 	}
@@ -99,11 +101,15 @@ func (e *ScraperEngine) validateEndpointTemplate(src model.SourceConfig, tmpl st
 		return nil
 	}
 	rendered := renderURLTemplate(tmpl, src.BaseURL, map[string]string{
-		"category": "action",
-		"country":  "us",
-		"slug":     "sample",
-		"query":    "sample",
-		"page":     "1",
+		"category":      "action",
+		"country":       "us",
+		"slug":          "sample",
+		"query":         "sample",
+		"page":          "1",
+		"movieId":       "1",
+		"episodeSlug":   "ep-1",
+		"episodeId":     "1",
+		"episodeNumber": "1",
 	})
 	return ValidateTargetURL(rendered, e.allowLocal, e.selfBaseURL)
 }
@@ -249,17 +255,17 @@ func (e *ScraperEngine) FetchMovieDetails(ctx context.Context, slug string) []mo
 	}
 
 	if primary != nil {
-		// Cross-source fallback when another enabled source uses a different slug for the same title.
+		// Cross-source fallback when another enabled source uses a different slug or returned 0 episodes.
 		var fbWg sync.WaitGroup
 		for i, src := range sources {
-			if direct[i] != nil {
+			if direct[i] != nil && len(direct[i].Episodes) > 0 {
 				continue
 			}
 			fbWg.Add(1)
 			go func(idx int, sc model.SourceConfig) {
 				defer fbWg.Done()
 				matched := e.findMatchingDetailInSource(ctx, sc, primary)
-				if matched != nil {
+				if matched != nil && (direct[idx] == nil || len(matched.Episodes) > 0) {
 					direct[idx] = matched
 				}
 			}(i, src)
@@ -424,8 +430,18 @@ func (e *ScraperEngine) TestSource(ctx context.Context, src model.SourceConfig) 
 	}
 
 	if len(items) > 0 && items[0].Slug != "" && strings.TrimSpace(src.Endpoints.DetailURL) != "" {
-		detail, detailURL, err := e.fetchSourceDetail(ctx, src, items[0].Slug)
+		detail, rawRoot, detailURL, err := e.fetchSourceDetailWithRaw(ctx, src, items[0].Slug)
 		report.DetailURL = detailURL
+		if rawRoot != nil {
+			f := src.Fields.WithDefaults()
+			report.DetailRootKeys = sortedMapKeys(rawRoot)
+			if mv, ok := findMovieMap(f, rawRoot); ok {
+				report.DetailMovieKeys = sortedMapKeys(mv)
+				report.SampleEpisodeKeys = inspectSampleEpisodeKeys(f, rawRoot, mv)
+			} else {
+				report.SampleEpisodeKeys = inspectSampleEpisodeKeys(f, rawRoot, nil)
+			}
+		}
 		if err != nil {
 			report.Error = "list ok, detail failed: " + err.Error()
 			return report
@@ -477,21 +493,31 @@ func (e *ScraperEngine) fetchListTemplate(ctx context.Context, src model.SourceC
 }
 
 func (e *ScraperEngine) fetchSourceDetail(ctx context.Context, src model.SourceConfig, slug string) (*model.RophimMovie, string, error) {
+	movie, _, usedURL, err := e.fetchSourceDetailWithRaw(ctx, src, slug)
+	return movie, usedURL, err
+}
+
+func (e *ScraperEngine) fetchSourceDetailWithRaw(ctx context.Context, src model.SourceConfig, slug string) (*model.RophimMovie, any, string, error) {
 	tmpl := strings.TrimSpace(src.Endpoints.DetailURL)
 	if tmpl == "" {
-		return nil, "", fmt.Errorf("source %q has no detailUrl template", src.Name)
+		return nil, nil, "", fmt.Errorf("source %q has no detailUrl template", src.Name)
 	}
 	root, usedURL, err := e.fetchJSONWithMirrors(ctx, src, tmpl, map[string]string{
 		"slug": slug,
 	})
 	if err != nil {
-		return nil, usedURL, err
+		return nil, nil, usedURL, err
 	}
 	movie := parseMovieDetail(src, slug, root)
 	if movie == nil {
-		return nil, usedURL, fmt.Errorf("movie not found in response")
+		return nil, root, usedURL, fmt.Errorf("movie not found in response")
 	}
-	return movie, usedURL, nil
+	if len(movie.Episodes) == 0 && strings.TrimSpace(src.Endpoints.EpisodeDetailURL) != "" {
+		if eps := e.resolveTwoStepEpisodes(ctx, src, movie, root); len(eps) > 0 {
+			movie.Episodes = eps
+		}
+	}
+	return movie, root, usedURL, nil
 }
 
 func selectCategoryTemplate(ep model.EndpointTemplates, category string) string {
@@ -643,26 +669,29 @@ func parseMoviesList(src model.SourceConfig, root any) []model.RophimMovie {
 	return movies
 }
 
+func findMovieMap(f model.FieldMapping, root any) (map[string]any, bool) {
+	if val, ok := GetByPath(root, f.DetailMoviePath); ok {
+		if m, ok := val.(map[string]any); ok {
+			return m, true
+		}
+	}
+	if m, ok := root.(map[string]any); ok {
+		if _, hasTitle := GetByPath(m, f.Title); hasTitle {
+			return m, true
+		}
+		if _, hasSlug := GetByPath(m, f.Slug); hasSlug {
+			return m, true
+		}
+	}
+	return nil, false
+}
+
 func parseMovieDetail(src model.SourceConfig, fallbackSlug string, root any) *model.RophimMovie {
 	f := src.Fields.WithDefaults()
 	imgBase := resolveImageBase(src, root, f)
 
-	var movieMap map[string]any
-	if val, ok := GetByPath(root, f.DetailMoviePath); ok {
-		if m, ok := val.(map[string]any); ok {
-			movieMap = m
-		}
-	}
-	if movieMap == nil {
-		if m, ok := root.(map[string]any); ok {
-			if _, hasTitle := GetByPath(m, f.Title); hasTitle {
-				movieMap = m
-			} else if _, hasSlug := GetByPath(m, f.Slug); hasSlug {
-				movieMap = m
-			}
-		}
-	}
-	if movieMap == nil {
+	movieMap, ok := findMovieMap(f, root)
+	if !ok || movieMap == nil {
 		return nil
 	}
 
@@ -677,15 +706,46 @@ func parseMovieDetail(src model.SourceConfig, fallbackSlug string, root any) *mo
 		movie.ID = fmt.Sprintf("%s-%s", src.ID, movie.Slug)
 	}
 
-	var epRaw any
-	if v, ok := GetByPath(root, f.DetailEpisodesPath); ok {
-		epRaw = v
-	} else if v, ok := GetByPath(movieMap, "episodes"); ok {
-		epRaw = v
-	}
-	movie.Episodes = parseEpisodes(src, f, epRaw)
+	movie.Episodes = extractEpisodesFromCandidates(src, f, root, movieMap)
 
 	return &movie
+}
+
+func extractEpisodesFromCandidates(src model.SourceConfig, f model.FieldMapping, root any, movieMap map[string]any) []model.Episode {
+	seen := make(map[string]bool)
+	var rawCandidates []any
+	addCandidate := func(v any) {
+		if v == nil || isZeroValue(v) {
+			return
+		}
+		rawCandidates = append(rawCandidates, v)
+	}
+
+	for _, cand := range strings.Split(f.DetailEpisodesPath, ",") {
+		p := strings.TrimSpace(cand)
+		if p == "" || seen[p] {
+			continue
+		}
+		seen[p] = true
+		if v, ok := GetByPath(root, p); ok {
+			addCandidate(v)
+		}
+	}
+	for _, key := range []string{"episodes", "servers", "seasons", "links", "sources", "streams"} {
+		if v, exists := movieMap[key]; exists {
+			addCandidate(v)
+		}
+	}
+	if arr, ok := root.([]any); ok {
+		addCandidate(arr)
+	}
+
+	for _, cand := range rawCandidates {
+		if eps := parseEpisodes(src, f, cand, "", 0); len(eps) > 0 {
+			return eps
+		}
+	}
+	return nil
 }
 
 func resolveImageBase(src model.SourceConfig, root any, f model.FieldMapping) string {
@@ -758,96 +818,330 @@ func mapMovieObject(src model.SourceConfig, f model.FieldMapping, imgBase string
 	}
 }
 
-func parseEpisodes(src model.SourceConfig, f model.FieldMapping, raw any) []model.Episode {
-	arr, ok := raw.([]any)
-	if !ok || len(arr) == 0 {
+func parseEpisodes(src model.SourceConfig, f model.FieldMapping, raw any, inheritedServer string, depth int) []model.Episode {
+	if raw == nil || depth > 3 {
 		return nil
 	}
 
-	var out []model.Episode
-	for _, entry := range arr {
-		m, ok := entry.(map[string]any)
-		if !ok {
-			continue
+	switch node := raw.(type) {
+	case map[string]any:
+		// Single direct episode map
+		if hasStreamOrEmbed(node, f) {
+			srv := flatEpisodeServerName(src, node, inheritedServer)
+			if ep, ok := mapSingleEpisode(src, f, prefixServerName(src.Name, srv), 0, node); ok {
+				return []model.Episode{ep}
+			}
+			return nil
 		}
-
-		// Grouped format: [{ server_name: "...", server_data: [...] }]
-		if srvItemsRaw, hasSrvItems := GetByPath(m, f.ServerItems); hasSrvItems {
-			srvItems, ok := srvItemsRaw.([]any)
-			if ok {
-				srvName := CoerceString(firstPath(m, f.ServerName))
+		// Single server group map { server_name: ..., server_data: ... }
+		if srvItemsRaw, hasSrvItems := GetByPath(node, f.ServerItems); hasSrvItems && !isEpisodeFirstNode(node, f) {
+			if srvItems := toAnySlice(srvItemsRaw); len(srvItems) > 0 {
+				srvName := CoerceString(firstPath(node, f.ServerName))
+				if srvName == "" {
+					srvName = inheritedServer
+				}
 				if srvName == "" {
 					srvName = "Server"
 				}
-				fullServerName := prefixServerName(src.Name, srvName)
-				for idx, epEntry := range srvItems {
-					epMap, ok := epEntry.(map[string]any)
-					if !ok {
-						continue
-					}
-					if ep, valid := mapSingleEpisode(f, fullServerName, idx, epMap); valid {
-						out = append(out, ep)
-					}
-				}
-				continue
+				return parseEpisodes(src, f, srvItems, srvName, depth+1)
 			}
 		}
-
-		// Flat format: [{ number: 1, title: "...", url: "...", serverName: "..." }]
-		srvName := CoerceString(firstPath(m, f.ServerName))
-		if srvName == "" {
-			srvName = "Default"
+		// Object-keyed map (e.g. {"VIP #1": [...]} or {"1": {...}, "2": {...}})
+		var out []model.Episode
+		for _, k := range orderedMapKeys(node) {
+			val := node[k]
+			nextServer := inheritedServer
+			switch strings.ToLower(k) {
+			case "data", "items", "list", "results", "episodes", "servers", "seasons":
+				// generic wrapper key keeps inheritedServer
+			default:
+				if _, numErr := strconv.Atoi(k); numErr != nil {
+					nextServer = k
+				}
+			}
+			out = append(out, parseEpisodes(src, f, val, nextServer, depth+1)...)
 		}
-		if ep, valid := mapSingleEpisode(f, prefixServerName(src.Name, srvName), len(out), m); valid {
-			out = append(out, ep)
+		return out
+
+	case []any:
+		if len(node) == 0 {
+			return nil
+		}
+		var out []model.Episode
+		for idx, entry := range node {
+			m, ok := entry.(map[string]any)
+			if !ok {
+				continue
+			}
+
+			// 1) Episode-first nested links/sources/streams/servers
+			if isEpisodeFirstNode(m, f) {
+				if eps := parseEpisodeFirstEntry(src, f, m, idx, inheritedServer); len(eps) > 0 {
+					out = append(out, eps...)
+					continue
+				}
+			}
+
+			// 2) Grouped server or season entry
+			if srvItemsRaw, hasSrvItems := GetByPath(m, f.ServerItems); hasSrvItems {
+				if srvItems := toAnySlice(srvItemsRaw); len(srvItems) > 0 {
+					srvName := CoerceString(firstPath(m, f.ServerName))
+					if srvName == "" {
+						srvName = inheritedServer
+					}
+					if srvName == "" {
+						srvName = "Server"
+					}
+					out = append(out, parseEpisodes(src, f, srvItems, srvName, depth+1)...)
+					continue
+				}
+			}
+
+			// 3) Flat episode entry
+			srvName := flatEpisodeServerName(src, m, inheritedServer)
+			if ep, valid := mapSingleEpisode(src, f, prefixServerName(src.Name, srvName), len(out), m); valid {
+				out = append(out, ep)
+			}
+		}
+		return out
+	default:
+		return nil
+	}
+}
+
+func flatEpisodeServerName(src model.SourceConfig, m map[string]any, inheritedServer string) string {
+	if custom := strings.TrimSpace(src.Fields.ServerName); custom != "" {
+		if s := CoerceString(firstPath(m, custom)); s != "" {
+			return s
 		}
 	}
+	if s := CoerceString(firstPath(m, "server_name,serverName,server,label")); s != "" {
+		return s
+	}
+	if inheritedServer != "" {
+		return inheritedServer
+	}
+	return "Default"
+}
+
+func isEpisodeFirstNode(m map[string]any, f model.FieldMapping) bool {
+	if _, hasSrvData := m["server_data"]; hasSrvData {
+		return false
+	}
+	for _, key := range []string{"links", "sources", "streams"} {
+		if v, ok := m[key]; ok && !isZeroValue(v) {
+			return true
+		}
+	}
+	if v, ok := m["servers"]; ok && !isZeroValue(v) {
+		if hasEpisodeIdentity(m) && CoerceString(firstPath(m, "server_name,serverName")) == "" {
+			return true
+		}
+	}
+	return false
+}
+
+func hasEpisodeIdentity(m map[string]any) bool {
+	for _, k := range []string{"number", "episode_number", "episodeNumber", "episode", "ep", "slug"} {
+		if v, ok := m[k]; ok && !isZeroValue(v) {
+			return true
+		}
+	}
+	return false
+}
+
+func hasStreamOrEmbed(m map[string]any, f model.FieldMapping) bool {
+	if CoerceString(firstPath(m, f.EpisodeStream)) != "" {
+		return true
+	}
+	return CoerceString(firstPath(m, f.EpisodeEmbed)) != ""
+}
+
+func parseEpisodeFirstEntry(src model.SourceConfig, f model.FieldMapping, m map[string]any, idx int, inheritedServer string) []model.Episode {
+	epNum := extractEpisodeNumber(m, f, idx)
+	epName := CoerceString(firstPath(m, f.EpisodeName))
+	if epName == "" {
+		epName = fmt.Sprintf("Tập %d", epNum)
+	}
+	outerSubs := parseSubtitles(f, m)
+
+	var linksRaw any
+	for _, key := range []string{"links", "sources", "streams", "servers"} {
+		if v, ok := m[key]; ok && !isZeroValue(v) {
+			linksRaw = v
+			break
+		}
+	}
+
+	var out []model.Episode
+	var collect func(rawLinks any, srvHint string)
+	collect = func(rawLinks any, srvHint string) {
+		switch node := rawLinks.(type) {
+		case []any:
+			for i, item := range node {
+				lm, ok := item.(map[string]any)
+				if !ok {
+					continue
+				}
+				srvName := CoerceString(firstPath(lm, f.ServerName))
+				if srvName == "" {
+					srvName = srvHint
+				}
+				if srvName == "" {
+					srvName = fmt.Sprintf("Server %d", i+1)
+				}
+				ep, valid := mapSingleEpisode(src, f, prefixServerName(src.Name, srvName), idx, lm)
+				if !valid {
+					continue
+				}
+				ep.Number = epNum
+				ep.Title = epName
+				if len(ep.Subtitles) == 0 && len(outerSubs) > 0 {
+					ep.Subtitles = outerSubs
+				}
+				out = append(out, ep)
+			}
+		case map[string]any:
+			for _, k := range orderedMapKeys(node) {
+				val := node[k]
+				nextHint := srvHint
+				if _, numErr := strconv.Atoi(k); numErr != nil {
+					nextHint = k
+				}
+				switch sub := val.(type) {
+				case map[string]any:
+					srvName := CoerceString(firstPath(sub, f.ServerName))
+					if srvName == "" {
+						srvName = nextHint
+					}
+					if srvName == "" {
+						srvName = "Server"
+					}
+					ep, valid := mapSingleEpisode(src, f, prefixServerName(src.Name, srvName), idx, sub)
+					if valid {
+						ep.Number = epNum
+						ep.Title = epName
+						if len(ep.Subtitles) == 0 && len(outerSubs) > 0 {
+							ep.Subtitles = outerSubs
+						}
+						out = append(out, ep)
+					}
+				case []any:
+					collect(sub, nextHint)
+				}
+			}
+		}
+	}
+	collect(linksRaw, inheritedServer)
 	return out
 }
 
-func mapSingleEpisode(f model.FieldMapping, serverName string, idx int, m map[string]any) (model.Episode, bool) {
+func toAnySlice(raw any) []any {
+	switch x := raw.(type) {
+	case []any:
+		return x
+	case map[string]any:
+		keys := orderedMapKeys(x)
+		out := make([]any, 0, len(keys))
+		for _, k := range keys {
+			out = append(out, x[k])
+		}
+		return out
+	default:
+		return nil
+	}
+}
+
+func orderedMapKeys(m map[string]any) []string {
+	keys := make([]string, 0, len(m))
+	allInt := len(m) > 0
+	for k := range m {
+		keys = append(keys, k)
+		if _, err := strconv.Atoi(k); err != nil {
+			allInt = false
+		}
+	}
+	if allInt {
+		sort.Slice(keys, func(i, j int) bool {
+			a, _ := strconv.Atoi(keys[i])
+			b, _ := strconv.Atoi(keys[j])
+			return a < b
+		})
+	} else {
+		sort.Strings(keys)
+	}
+	return keys
+}
+
+func extractEpisodeNumber(m map[string]any, f model.FieldMapping, idx int) int {
+	for _, k := range []string{"number", "episode_number", "episodeNumber", "episode", "ep", "sort_order", "order"} {
+		if v, ok := m[k]; ok {
+			if n := CoerceInt(v); n > 0 {
+				return n
+			}
+		}
+	}
+	name := CoerceString(firstPath(m, f.EpisodeName))
+	return ParseEpisodeNumber(name, idx)
+}
+
+func resolvePlayableURL(raw, baseURL string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	if strings.HasPrefix(raw, "http://") || strings.HasPrefix(raw, "https://") {
+		return raw
+	}
+	if strings.HasPrefix(raw, "//") || strings.HasPrefix(raw, "/") {
+		return ResolveMediaURL(raw, "", baseURL)
+	}
+	return raw
+}
+
+func parseSubtitles(f model.FieldMapping, m map[string]any) []model.SubtitleTrack {
+	subRaw, ok := GetByPath(m, f.EpisodeSubtitles)
+	if !ok {
+		return nil
+	}
+	subArr, ok := subRaw.([]any)
+	if !ok {
+		return nil
+	}
+	var subs []model.SubtitleTrack
+	for _, sEntry := range subArr {
+		sMap, ok := sEntry.(map[string]any)
+		if !ok {
+			continue
+		}
+		sURL := CoerceString(firstPath(sMap, "url,src,file,link"))
+		if sURL == "" {
+			continue
+		}
+		def, _ := sMap["default"].(bool)
+		subs = append(subs, model.SubtitleTrack{
+			Label:   CoerceString(firstPath(sMap, "label,name,title,lang")),
+			Lang:    CoerceString(firstPath(sMap, "lang,language,code")),
+			URL:     sURL,
+			Default: def,
+		})
+	}
+	return subs
+}
+
+func mapSingleEpisode(src model.SourceConfig, f model.FieldMapping, serverName string, idx int, m map[string]any) (model.Episode, bool) {
+	num := extractEpisodeNumber(m, f, idx)
 	name := CoerceString(firstPath(m, f.EpisodeName))
 	if name == "" {
-		name = fmt.Sprintf("Tập %d", idx+1)
+		name = fmt.Sprintf("Tập %d", num)
 	}
-	streamURL := CoerceString(firstPath(m, f.EpisodeStream))
-	embedURL := CoerceString(firstPath(m, f.EpisodeEmbed))
+	streamURL := resolvePlayableURL(CoerceString(firstPath(m, f.EpisodeStream)), src.BaseURL)
+	embedURL := resolvePlayableURL(CoerceString(firstPath(m, f.EpisodeEmbed)), src.BaseURL)
 	if streamURL == "" {
 		streamURL = embedURL
 	}
 	if streamURL == "" && embedURL == "" {
 		return model.Episode{}, false
-	}
-
-	num := CoerceInt(m["number"])
-	if num <= 0 {
-		num = ParseEpisodeNumber(name, idx)
-	}
-
-	var subs []model.SubtitleTrack
-	if subRaw, ok := GetByPath(m, f.EpisodeSubtitles); ok {
-		if subArr, ok := subRaw.([]any); ok {
-			for _, sEntry := range subArr {
-				sMap, ok := sEntry.(map[string]any)
-				if !ok {
-					continue
-				}
-				sURL := CoerceString(sMap["url"])
-				if sURL == "" {
-					sURL = CoerceString(sMap["src"])
-				}
-				if sURL == "" {
-					continue
-				}
-				def, _ := sMap["default"].(bool)
-				subs = append(subs, model.SubtitleTrack{
-					Label:   CoerceString(sMap["label"]),
-					Lang:    CoerceString(sMap["lang"]),
-					URL:     sURL,
-					Default: def,
-				})
-			}
-		}
 	}
 
 	return model.Episode{
@@ -856,8 +1150,239 @@ func mapSingleEpisode(f model.FieldMapping, serverName string, idx int, m map[st
 		URL:        streamURL,
 		ServerName: serverName,
 		EmbedURL:   embedURL,
-		Subtitles:  subs,
+		Subtitles:  parseSubtitles(f, m),
 	}, true
+}
+
+type episodeStub struct {
+	epID     string
+	epSlug   string
+	epNum    int
+	epName   string
+	srvName  string
+}
+
+func (e *ScraperEngine) resolveTwoStepEpisodes(ctx context.Context, src model.SourceConfig, movie *model.RophimMovie, root any) []model.Episode {
+	f := src.Fields.WithDefaults()
+	stubs := collectEpisodeStubs(f, root)
+	if len(stubs) == 0 {
+		return nil
+	}
+	const maxStubs = 60
+	if len(stubs) > maxStubs {
+		stubs = stubs[:maxStubs]
+	}
+
+	results := make([][]model.Episode, len(stubs))
+	sem := make(chan struct{}, 6)
+	var wg sync.WaitGroup
+	for i, st := range stubs {
+		wg.Add(1)
+		go func(idx int, stub episodeStub) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+
+			epRoot, _, err := e.fetchJSONWithMirrors(ctx, src, src.Endpoints.EpisodeDetailURL, map[string]string{
+				"slug":          movie.Slug,
+				"movieId":       movie.ID,
+				"episodeSlug":   stub.epSlug,
+				"episodeId":     stub.epID,
+				"episodeNumber": strconv.Itoa(stub.epNum),
+			})
+			if err != nil || epRoot == nil {
+				return
+			}
+			srv := stub.srvName
+			if srv == "" {
+				srv = "Default"
+			}
+			eps := parseEpisodes(src, f, epRoot, srv, 0)
+			if len(eps) == 0 {
+				if m, ok := epRoot.(map[string]any); ok {
+					for _, wrap := range []string{"data", "item", "episode", "result"} {
+						if sub, exists := m[wrap]; exists {
+							if subEps := parseEpisodes(src, f, sub, srv, 0); len(subEps) > 0 {
+								eps = subEps
+								break
+							}
+						}
+					}
+				}
+			}
+			for k := range eps {
+				if stub.epNum > 0 && (eps[k].Number <= 0 || eps[k].Number == 1) {
+					eps[k].Number = stub.epNum
+				}
+				if stub.epName != "" && (eps[k].Title == "" || strings.HasPrefix(eps[k].Title, "Tập ")) {
+					eps[k].Title = stub.epName
+				}
+			}
+			results[idx] = eps
+		}(i, st)
+	}
+	wg.Wait()
+
+	var out []model.Episode
+	seen := make(map[string]bool)
+	for _, list := range results {
+		for _, ep := range list {
+			key := fmt.Sprintf("%d|%s|%s", ep.Number, ep.ServerName, ep.URL)
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			out = append(out, ep)
+		}
+	}
+	return out
+}
+
+func collectEpisodeStubs(f model.FieldMapping, root any) []episodeStub {
+	var stubs []episodeStub
+	var walk func(raw any, srvHint string, depth int)
+	walk = func(raw any, srvHint string, depth int) {
+		if raw == nil || depth > 3 {
+			return
+		}
+		switch node := raw.(type) {
+		case []any:
+			for i, item := range node {
+				m, ok := item.(map[string]any)
+				if !ok {
+					continue
+				}
+				if srvItemsRaw, has := GetByPath(m, f.ServerItems); has {
+					if items := toAnySlice(srvItemsRaw); len(items) > 0 {
+						srv := CoerceString(firstPath(m, f.ServerName))
+						if srv == "" {
+							srv = srvHint
+						}
+						walk(items, srv, depth+1)
+						continue
+					}
+				}
+				epID := CoerceString(firstPath(m, "id,_id,episode_id,episodeId"))
+				epSlug := CoerceString(firstPath(m, "slug,episode_slug,episodeSlug,id,_id"))
+				if epID == "" && epSlug == "" {
+					continue
+				}
+				epNum := extractEpisodeNumber(m, f, i)
+				epName := CoerceString(firstPath(m, f.EpisodeName))
+				srv := CoerceString(firstPath(m, f.ServerName))
+				if srv == "" {
+					srv = srvHint
+				}
+				stubs = append(stubs, episodeStub{
+					epID:    epID,
+					epSlug:  epSlug,
+					epNum:   epNum,
+					epName:  epName,
+					srvName: srv,
+				})
+			}
+		case map[string]any:
+			for _, k := range orderedMapKeys(node) {
+				nextSrv := srvHint
+				switch strings.ToLower(k) {
+				case "data", "items", "list", "results", "episodes", "servers", "seasons":
+				default:
+					if _, err := strconv.Atoi(k); err != nil {
+						nextSrv = k
+					}
+				}
+				walk(node[k], nextSrv, depth+1)
+			}
+		}
+	}
+
+	for _, cand := range strings.Split(f.DetailEpisodesPath, ",") {
+		p := strings.TrimSpace(cand)
+		if p == "" {
+			continue
+		}
+		if v, ok := GetByPath(root, p); ok && !isZeroValue(v) {
+			walk(v, "", 0)
+			if len(stubs) > 0 {
+				return stubs
+			}
+		}
+	}
+	return stubs
+}
+
+func sortedMapKeys(raw any) []string {
+	m, ok := raw.(map[string]any)
+	if !ok || len(m) == 0 {
+		return nil
+	}
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+func inspectSampleEpisodeKeys(f model.FieldMapping, root any, movieMap map[string]any) []string {
+	var findFirstMap func(v any, depth int) map[string]any
+	findFirstMap = func(v any, depth int) map[string]any {
+		if v == nil || depth > 3 {
+			return nil
+		}
+		switch node := v.(type) {
+		case []any:
+			for _, el := range node {
+				if m, ok := el.(map[string]any); ok {
+					for _, nestedKey := range []string{"server_data", "links", "sources", "streams", "episodes", "items", "data"} {
+						if sub, ok := m[nestedKey]; ok && !isZeroValue(sub) {
+							if deep := findFirstMap(sub, depth+1); len(deep) > 0 {
+								return deep
+							}
+						}
+					}
+					return m
+				}
+			}
+		case map[string]any:
+			for _, nestedKey := range []string{"server_data", "links", "sources", "streams", "episodes", "items", "data"} {
+				if sub, ok := node[nestedKey]; ok && !isZeroValue(sub) {
+					if deep := findFirstMap(sub, depth+1); len(deep) > 0 {
+						return deep
+					}
+				}
+			}
+			for _, k := range orderedMapKeys(node) {
+				if deep := findFirstMap(node[k], depth+1); len(deep) > 0 {
+					return deep
+				}
+			}
+			return node
+		}
+		return nil
+	}
+
+	for _, cand := range strings.Split(f.DetailEpisodesPath, ",") {
+		p := strings.TrimSpace(cand)
+		if p == "" {
+			continue
+		}
+		if v, ok := GetByPath(root, p); ok && !isZeroValue(v) {
+			if m := findFirstMap(v, 0); len(m) > 0 {
+				return sortedMapKeys(m)
+			}
+		}
+	}
+	if movieMap != nil {
+		for _, k := range []string{"episodes", "servers", "seasons", "links", "sources", "streams"} {
+			if v, ok := movieMap[k]; ok && !isZeroValue(v) {
+				if m := findFirstMap(v, 0); len(m) > 0 {
+					return sortedMapKeys(m)
+				}
+			}
+		}
+	}
+	return nil
 }
 
 func firstPath(m map[string]any, expr string) any {

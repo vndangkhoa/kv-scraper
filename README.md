@@ -77,7 +77,11 @@ See [`sources.example.json`](sources.example.json) for a copy-pasteable starter 
 | `{category}` | Requested slug or category key | `listUrl`, `categoryUrl` |
 | `{country}` | Country slug from `countrySlugs` | `countryUrl` |
 | `{query}` | URL-escaped search keyword | `searchUrl` |
-| `{slug}` | Movie slug or ID | `detailUrl` |
+| `{slug}` | Movie slug or ID | `detailUrl`, `episodeDetailUrl` |
+| `{movieId}` | Movie ID from detail response | `episodeDetailUrl` |
+| `{episodeSlug}` | Episode slug (2-step API) | `episodeDetailUrl` |
+| `{episodeId}` | Episode ID (2-step API) | `episodeDetailUrl` |
+| `{episodeNumber}` | Numeric episode index (2-step API) | `episodeDetailUrl` |
 
 ---
 
@@ -89,8 +93,8 @@ Every `fields` property accepts a comma-separated list of dot-paths tried in ord
 | :--- | :--- |
 | `listItemsPath` | `data.items,items,results,movies,data` |
 | `imageDomainPath` | `data.APP_DOMAIN_CDN_IMAGE,APP_DOMAIN_CDN_IMAGE,imageBaseUrl,image_base_url` |
-| `detailMoviePath` | `data.item,movie,item,data` |
-| `detailEpisodesPath` | `data.item.episodes,data.episodes,episodes,movie.episodes` |
+| `detailMoviePath` | `data.item,data.movie,data.film,movie,film,item,result,data.result,data` |
+| `detailEpisodesPath` | `data.item.episodes,data.movie.episodes,data.film.episodes,data.episodes,episodes,movie.episodes,film.episodes,item.episodes,data.servers,servers,movie.servers,data.item.servers,data.seasons,seasons` |
 | `id` | `_id,id,slug` |
 | `slug` | `slug,id` |
 | `title` | `name,title` |
@@ -109,12 +113,12 @@ Every `fields` property accepts a comma-separated list of dot-paths tried in ord
 | `trailerUrl` | `trailer_url,trailerURL,trailer` |
 | `tmdbId` | `tmdb.id,tmdb_id,tmdbId` |
 | `imdbId` | `imdb.id,imdb_id,imdbId` |
-| `serverName` | `server_name,serverName,name` |
-| `serverItems` | `server_data,items,episodes` |
-| `episodeName` | `name,title,slug` |
-| `episodeStream` | `link_m3u8,stream_url,url,m3u8` |
-| `episodeEmbed` | `link_embed,embed_url,embedUrl` |
-| `episodeSubtitles` | `subtitles,tracks` |
+| `serverName` | `server_name,serverName,server,label,name,title` |
+| `serverItems` | `server_data,items,episodes,data,list,links,sources,streams,servers` |
+| `episodeName` | `name,title,episode_name,slug` |
+| `episodeStream` | `link_m3u8,stream_url,streamUrl,m3u8_url,m3u8Url,m3u8,video_url,videoUrl,hls_url,hlsUrl,hls,file,source,stream,url,src,link,play_url,playUrl` |
+| `episodeEmbed` | `link_embed,embed_url,embedUrl,embed,iframe_url,iframeUrl,iframe,player_url,playerUrl,player` |
+| `episodeSubtitles` | `subtitles,tracks,captions` |
 
 ---
 

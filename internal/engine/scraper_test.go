@@ -166,3 +166,164 @@ func TestValidateTargetURL_BlocksPrivateByDefault(t *testing.T) {
 		t.Fatalf("expected local url allowed when allowLocal=true, got %v", err)
 	}
 }
+
+func TestScraperEngine_MapKeyedEpisodesAndNestedLinks(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/movie/map-keyed":
+			// Object-keyed servers + object-keyed server_data + data.movie wrapper + hls/file stream keys
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"data": map[string]any{
+					"movie": map[string]any{
+						"id":   "m-1",
+						"name": "Map Keyed Film",
+						"slug": "map-keyed",
+					},
+					"episodes": map[string]any{
+						"Server Alpha": map[string]any{
+							"server_data": map[string]any{
+								"2": map[string]any{"name": "Ep 2", "hls": "/cdn/ep2.m3u8"},
+								"1": map[string]any{"name": "Ep 1", "file": "https://cdn.example.org/ep1.m3u8"},
+							},
+						},
+					},
+				},
+			})
+		case "/movie/episode-first":
+			// First candidate empty ("data.item" missing), fallback to "movie.episodes" with episode-first nested links
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"movie": map[string]any{
+					"id":       "m-2",
+					"title":    "Episode First Film",
+					"slug":     "episode-first",
+					"episodes": []any{},
+				},
+				"servers": []map[string]any{
+					{
+						"episode_number": 3,
+						"title":          "Chapter 3",
+						"links": []map[string]any{
+							{"server": "VIP 1", "video_url": "https://cdn.example.org/ch3-vip1.m3u8"},
+							{"label": "Backup", "embed": "https://embed.example.org/ch3"},
+						},
+					},
+				},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	store, err := NewStore(t.TempDir())
+	if err != nil {
+		t.Fatalf("NewStore: %v", err)
+	}
+	_, err = store.Import([]model.SourceConfig{
+		{
+			ID:      "flex",
+			Name:    "FlexSource",
+			Enabled: true,
+			BaseURL: srv.URL,
+			Endpoints: model.EndpointTemplates{
+				DetailURL: "{baseUrl}/movie/{slug}",
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("Import: %v", err)
+	}
+
+	eng := NewScraperEngine(store, true, "")
+
+	d1 := eng.FetchMovieDetails(context.Background(), "map-keyed")
+	if len(d1) != 1 || len(d1[0].Episodes) != 2 {
+		t.Fatalf("expected 2 map-keyed episodes, got %+v", d1)
+	}
+	if d1[0].Episodes[0].Number != 1 || d1[0].Episodes[1].Number != 2 {
+		t.Fatalf("expected numeric key order [1, 2], got [%d, %d]", d1[0].Episodes[0].Number, d1[0].Episodes[1].Number)
+	}
+	if d1[0].Episodes[1].URL != srv.URL+"/cdn/ep2.m3u8" {
+		t.Fatalf("expected relative stream URL resolved to %s/cdn/ep2.m3u8, got %q", srv.URL, d1[0].Episodes[1].URL)
+	}
+	if d1[0].Episodes[0].ServerName != "FlexSource - Server Alpha" {
+		t.Fatalf("unexpected server name: %q", d1[0].Episodes[0].ServerName)
+	}
+
+	d2 := eng.FetchMovieDetails(context.Background(), "episode-first")
+	if len(d2) != 1 || len(d2[0].Episodes) != 2 {
+		t.Fatalf("expected 2 nested-link episodes, got %+v", d2)
+	}
+	if d2[0].Episodes[0].Number != 3 || d2[0].Episodes[0].Title != "Chapter 3" || d2[0].Episodes[0].ServerName != "FlexSource - VIP 1" {
+		t.Fatalf("unexpected first episode-first result: %+v", d2[0].Episodes[0])
+	}
+	if d2[0].Episodes[1].EmbedURL != "https://embed.example.org/ch3" || d2[0].Episodes[1].ServerName != "FlexSource - Backup" {
+		t.Fatalf("unexpected backup episode-first result: %+v", d2[0].Episodes[1])
+	}
+}
+
+func TestScraperEngine_TwoStepEpisodeDetailAndTestReportKeys(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/list":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"items": []map[string]any{
+					{"id": "mov-7", "title": "Two Step Movie", "slug": "two-step-movie"},
+				},
+			})
+		case "/movie/two-step-movie":
+			// Detail response only has episode stubs (no stream URLs yet)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"movie": map[string]any{
+					"id":    "mov-7",
+					"title": "Two Step Movie",
+					"slug":  "two-step-movie",
+				},
+				"episodes": []map[string]any{
+					{"id": "ep-101", "slug": "tap-1", "number": 1, "name": "Tap 1"},
+					{"id": "ep-102", "slug": "tap-2", "number": 2, "name": "Tap 2"},
+				},
+			})
+		case "/episode/tap-1":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"data": map[string]any{
+					"hls_url": "https://cdn.example.org/ep101/master.m3u8",
+				},
+			})
+		case "/episode/tap-2":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"data": map[string]any{
+					"hls_url": "https://cdn.example.org/ep102/master.m3u8",
+				},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	store, err := NewStore(t.TempDir())
+	if err != nil {
+		t.Fatalf("NewStore: %v", err)
+	}
+	src := model.SourceConfig{
+		ID:      "twostep",
+		Name:    "TwoStep",
+		Enabled: true,
+		BaseURL: srv.URL,
+		Endpoints: model.EndpointTemplates{
+			HomeURL:          "{baseUrl}/list?page={page}",
+			DetailURL:        "{baseUrl}/movie/{slug}",
+			EpisodeDetailURL: "{baseUrl}/episode/{episodeSlug}",
+		},
+	}
+	eng := NewScraperEngine(store, true, "")
+
+	report := eng.TestSource(context.Background(), src)
+	if !report.OK || report.ItemCount != 1 || report.EpisodeCount != 2 {
+		t.Fatalf("expected 1 list item & 2 resolved 2-step episodes, got %+v", report)
+	}
+	if len(report.DetailRootKeys) == 0 || len(report.DetailMovieKeys) == 0 || len(report.SampleEpisodeKeys) == 0 {
+		t.Fatalf("expected populated JSON diagnostic keys in TestReport, got %+v", report)
+	}
+}

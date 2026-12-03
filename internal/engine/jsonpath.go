@@ -101,7 +101,7 @@ func CoerceString(v any) string {
 		}
 		return "false"
 	case map[string]any:
-		for _, key := range []string{"url", "src", "name", "title", "id", "slug"} {
+		for _, key := range []string{"m3u8", "hls", "stream_url", "url", "src", "file", "link", "name", "title", "id", "slug"} {
 			if sub, ok := x[key]; ok {
 				if s := CoerceString(sub); s != "" {
 					return s

@@ -81,9 +81,10 @@ type EndpointTemplates struct {
 	CountrySlugs   []string          `json:"countrySlugs,omitempty"`
 	CategoryURL    string            `json:"categoryUrl,omitempty"`
 	CategoryRoutes map[string]string `json:"categoryRoutes,omitempty"`
-	SearchURL      string            `json:"searchUrl,omitempty"`
-	DetailURL      string            `json:"detailUrl,omitempty"`
-	GenresURL      string            `json:"genresUrl,omitempty"`
+	SearchURL        string            `json:"searchUrl,omitempty"`
+	DetailURL        string            `json:"detailUrl,omitempty"`
+	EpisodeDetailURL string            `json:"episodeDetailUrl,omitempty"`
+	GenresURL        string            `json:"genresUrl,omitempty"`
 	CountriesURL   string            `json:"countriesUrl,omitempty"`
 }
 
@@ -138,14 +139,17 @@ type SourceConfig struct {
 
 // TestReport summarizes a live source test executed from /api/sources/test.
 type TestReport struct {
-	OK           bool     `json:"ok"`
-	ListURL      string   `json:"listUrl,omitempty"`
-	ItemCount    int      `json:"itemCount"`
-	SampleTitles []string `json:"sampleTitles,omitempty"`
-	DetailURL    string   `json:"detailUrl,omitempty"`
-	EpisodeCount int      `json:"episodeCount"`
-	Servers      []string `json:"servers,omitempty"`
-	Error        string   `json:"error,omitempty"`
+	OK                bool     `json:"ok"`
+	ListURL           string   `json:"listUrl,omitempty"`
+	ItemCount         int      `json:"itemCount"`
+	SampleTitles      []string `json:"sampleTitles,omitempty"`
+	DetailURL         string   `json:"detailUrl,omitempty"`
+	EpisodeCount      int      `json:"episodeCount"`
+	Servers           []string `json:"servers,omitempty"`
+	DetailRootKeys    []string `json:"detailRootKeys,omitempty"`
+	DetailMovieKeys   []string `json:"detailMovieKeys,omitempty"`
+	SampleEpisodeKeys []string `json:"sampleEpisodeKeys,omitempty"`
+	Error             string   `json:"error,omitempty"`
 }
 
 // SyncConfig persists remote repository sync settings (sync.json) including any private token.
@@ -187,8 +191,8 @@ func DefaultFieldMapping() FieldMapping {
 	return FieldMapping{
 		ListItemsPath:      "data.items,items,results,movies,data",
 		ImageDomainPath:    "data.APP_DOMAIN_CDN_IMAGE,APP_DOMAIN_CDN_IMAGE,imageBaseUrl,image_base_url",
-		DetailMoviePath:    "data.item,movie,item,data",
-		DetailEpisodesPath: "data.item.episodes,data.episodes,episodes,movie.episodes",
+		DetailMoviePath:    "data.item,data.movie,data.film,movie,film,item,result,data.result,data",
+		DetailEpisodesPath: "data.item.episodes,data.movie.episodes,data.film.episodes,data.episodes,episodes,movie.episodes,film.episodes,item.episodes,data.servers,servers,movie.servers,data.item.servers,data.seasons,seasons",
 
 		ID:            "_id,id,slug",
 		Slug:          "slug,id",
@@ -209,12 +213,12 @@ func DefaultFieldMapping() FieldMapping {
 		TMDBID:        "tmdb.id,tmdb_id,tmdbId",
 		IMDbID:        "imdb.id,imdb_id,imdbId",
 
-		ServerName:       "server_name,serverName,name",
-		ServerItems:      "server_data,items,episodes",
-		EpisodeName:      "name,title,slug",
-		EpisodeStream:    "link_m3u8,stream_url,url,m3u8",
-		EpisodeEmbed:     "link_embed,embed_url,embedUrl",
-		EpisodeSubtitles: "subtitles,tracks",
+		ServerName:       "server_name,serverName,server,label,name,title",
+		ServerItems:      "server_data,items,episodes,data,list,links,sources,streams,servers",
+		EpisodeName:      "name,title,episode_name,slug",
+		EpisodeStream:    "link_m3u8,stream_url,streamUrl,m3u8_url,m3u8Url,m3u8,video_url,videoUrl,hls_url,hlsUrl,hls,file,source,stream,url,src,link,play_url,playUrl",
+		EpisodeEmbed:     "link_embed,embed_url,embedUrl,embed,iframe_url,iframeUrl,iframe,player_url,playerUrl,player",
+		EpisodeSubtitles: "subtitles,tracks,captions",
 	}
 }
 

@@ -185,6 +185,7 @@
           <div><label>Category / Genre URL</label><input id="eCategory" placeholder="{baseUrl}/genre/{category}?page={page}" /></div>
           <div><label>Search URL</label><input id="eSearch" placeholder="{baseUrl}/search?q={query}&page={page}" /></div>
           <div><label>Detail URL</label><input id="eDetail" placeholder="{baseUrl}/movie/{slug}" /></div>
+          <div><label>Episode Detail URL (2-step JSON, optional)</label><input id="eEpisodeDetail" placeholder="{baseUrl}/episode/{episodeSlug}" /></div>
           <div><label>List URL override</label><input id="eList" placeholder="{baseUrl}/list/{category}?page={page}" /></div>
           <div><label>List Slugs (comma-separated)</label><input id="eListSlugs" placeholder="movies,series" /></div>
           <div><label>Country URL</label><input id="eCountry" placeholder="{baseUrl}/country/{country}?page={page}" /></div>
@@ -233,8 +234,8 @@
         </ol>
         <div style="font-size:0.82rem; color:var(--muted); margin-bottom:8px;">
           <strong>Endpoint placeholders:</strong>
-          <code>{baseUrl}</code> <code>{page}</code> <code>{category}</code> <code>{country}</code> <code>{query}</code> <code>{slug}</code>
-          <span style="margin-left:8px;"><strong>Dot-path tip:</strong> Optional <code>fields</code> keys accept comma-separated fallbacks (e.g. <code>link_m3u8,stream_url,url</code>).</span>
+          <code>{baseUrl}</code> <code>{page}</code> <code>{category}</code> <code>{country}</code> <code>{query}</code> <code>{slug}</code> <code>{episodeSlug}</code> <code>{episodeId}</code>
+          <span style="margin-left:8px;"><strong>Dot-path tip:</strong> Optional <code>fields</code> keys accept comma-separated fallbacks (e.g. <code>link_m3u8,stream_url,url</code>), and <code>episodeDetailUrl</code> enables 2-step episode JSON resolution.</span>
         </div>
         <div class="row">
           <button id="copyTemplateBtn" class="sec">Copy JSON Template</button>
@@ -292,6 +293,7 @@ function readForm() {
       categoryUrl: $('eCategory').value.trim(),
       searchUrl: $('eSearch').value.trim(),
       detailUrl: $('eDetail').value.trim(),
+      episodeDetailUrl: $('eEpisodeDetail').value.trim(),
       listUrl: $('eList').value.trim(),
       listSlugs: splitCsv($('eListSlugs').value),
       countryUrl: $('eCountry').value.trim(),
@@ -307,6 +309,7 @@ function fillForm(s) {
   const ep = s.endpoints || {};
   $('eHome').value = ep.homeUrl||''; $('eCategory').value = ep.categoryUrl||'';
   $('eSearch').value = ep.searchUrl||''; $('eDetail').value = ep.detailUrl||'';
+  $('eEpisodeDetail').value = ep.episodeDetailUrl||'';
   $('eList').value = ep.listUrl||''; $('eListSlugs').value = (ep.listSlugs||[]).join(', ');
   $('eCountry').value = ep.countryUrl||''; $('eCountrySlugs').value = (ep.countrySlugs||[]).join(', ');
   const f = s.fields || {};
@@ -475,7 +478,13 @@ $('testSourceBtn').onclick = async () => {
   $('testResultBox').innerHTML = '<span style="color:var(--muted)">Testing endpoints...</span>';
   try {
     const r = await api('/api/sources/test', {method:'POST', body: JSON.stringify(readForm())});
-    $('testResultBox').innerHTML = `<div class="msg ok">OK: parsed ${r.itemCount} items. Sample: ${esc((r.sampleTitles||[]).join(', '))}. First detail episodes: ${r.episodeCount} (${esc((r.servers||[]).join(', '))})</div>`;
+    const diagParts = [];
+    if (r.detailRootKeys && r.detailRootKeys.length) diagParts.push(`Root keys: <code>${esc(r.detailRootKeys.join(', '))}</code>`);
+    if (r.detailMovieKeys && r.detailMovieKeys.length) diagParts.push(`Movie keys: <code>${esc(r.detailMovieKeys.join(', '))}</code>`);
+    if (r.sampleEpisodeKeys && r.sampleEpisodeKeys.length) diagParts.push(`Episode keys: <code>${esc(r.sampleEpisodeKeys.join(', '))}</code>`);
+    const diagHtml = diagParts.length ? `<div style="margin-top:6px; font-size:0.8rem; opacity:0.9;">${diagParts.join(' &nbsp;|&nbsp; ')}</div>` : '';
+    const errHtml = r.error ? `<div style="margin-top:4px; color:#fca5a5;">${esc(r.error)}</div>` : '';
+    $('testResultBox').innerHTML = `<div class="msg ${r.ok && !r.error ? 'ok' : 'err'}">OK: parsed ${r.itemCount} items. Sample: ${esc((r.sampleTitles||[]).join(', '))}. First detail episodes: ${r.episodeCount} (${esc((r.servers||[]).join(', '))})${diagHtml}${errHtml}</div>`;
   } catch (e) {
     $('testResultBox').innerHTML = `<div class="msg err">${esc(e.message)}</div>`;
   }
