@@ -16,7 +16,7 @@ import (
 //go:embed ui.html
 var uiHTML []byte
 
-func RegisterHandlers(mux *http.ServeMux, eng *engine.ScraperEngine, syncMgr *engine.SyncManager, adminToken, selfBaseURL string) {
+func RegisterHandlers(mux *http.ServeMux, eng *engine.ScraperEngine, syncMgr *engine.SyncManager, adminToken, selfBaseURL, publicURL string) {
 	requireAdmin := func(next http.HandlerFunc) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
 			if adminToken == "" {
@@ -44,6 +44,15 @@ func RegisterHandlers(mux *http.ServeMux, eng *engine.ScraperEngine, syncMgr *en
 	mux.HandleFunc("/api/health", func(w http.ResponseWriter, r *http.Request) {
 		sources := eng.Store().List()
 		enabledCount := len(eng.Store().Enabled())
+		pub := strings.TrimRight(strings.TrimSpace(publicURL), "/")
+		if pub == "" && r.Host != "" {
+			scheme := "https"
+			if r.TLS == nil && !strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
+				scheme = "http"
+			}
+			pub = scheme + "://" + r.Host
+		}
+		shortHost := strings.TrimPrefix(strings.TrimPrefix(pub, "https://"), "http://")
 		writeJSON(w, http.StatusOK, map[string]any{
 			"status":         "healthy",
 			"service":        "kv-scraper",
@@ -51,8 +60,20 @@ func RegisterHandlers(mux *http.ServeMux, eng *engine.ScraperEngine, syncMgr *en
 			"totalSources":   len(sources),
 			"enabledSources": enabledCount,
 			"authRequired":   adminToken != "",
+			"publicUrl":      pub,
+			"shortHost":      shortHost,
 		})
 	})
+
+	mux.HandleFunc("/api/sources/health", requireAdmin(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
+			return
+		}
+		refresh := r.URL.Query().Get("refresh") == "1" || r.URL.Query().Get("refresh") == "true"
+		health := eng.CheckAllHealth(r.Context(), refresh)
+		writeJSON(w, http.StatusOK, map[string]any{"health": health})
+	}))
 
 	mux.HandleFunc("/manifest.json", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, model.Manifest{
@@ -210,6 +231,7 @@ func RegisterHandlers(mux *http.ServeMux, eng *engine.ScraperEngine, syncMgr *en
 				writeJSONError(w, http.StatusInternalServerError, err.Error())
 				return
 			}
+			eng.InvalidateHealth(saved.ID)
 			writeJSON(w, http.StatusCreated, saved)
 		default:
 			writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
@@ -261,6 +283,7 @@ func RegisterHandlers(mux *http.ServeMux, eng *engine.ScraperEngine, syncMgr *en
 			writeJSONError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
+		eng.InvalidateAllHealth()
 		writeJSON(w, http.StatusOK, map[string]any{"imported": len(saved), "sources": saved})
 	}))
 
@@ -301,16 +324,27 @@ func RegisterHandlers(mux *http.ServeMux, eng *engine.ScraperEngine, syncMgr *en
 			writeJSONError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
+		eng.InvalidateAllHealth()
 		writeJSON(w, http.StatusOK, map[string]any{"imported": len(saved), "sources": saved})
 	}))
 
 	mux.HandleFunc("/api/sources/", requireAdmin(func(w http.ResponseWriter, r *http.Request) {
-		id := strings.TrimPrefix(r.URL.Path, "/api/sources/")
-		id = strings.Trim(id, "/")
-		if id == "" {
+		rawPath := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/sources/"), "/")
+		if rawPath == "" {
 			writeJSONError(w, http.StatusBadRequest, "source id required")
 			return
 		}
+		if strings.HasSuffix(rawPath, "/health") {
+			id := strings.TrimSuffix(rawPath, "/health")
+			src, ok := eng.Store().Get(id)
+			if !ok {
+				writeJSONError(w, http.StatusNotFound, "source not found")
+				return
+			}
+			writeJSON(w, http.StatusOK, eng.CheckSourceHealth(r.Context(), src))
+			return
+		}
+		id := rawPath
 		switch r.Method {
 		case http.MethodGet:
 			src, ok := eng.Store().Get(id)
@@ -335,6 +369,7 @@ func RegisterHandlers(mux *http.ServeMux, eng *engine.ScraperEngine, syncMgr *en
 				writeJSONError(w, http.StatusInternalServerError, err.Error())
 				return
 			}
+			eng.InvalidateHealth(id)
 			writeJSON(w, http.StatusOK, saved)
 		case http.MethodPatch:
 			var req struct {
@@ -349,12 +384,14 @@ func RegisterHandlers(mux *http.ServeMux, eng *engine.ScraperEngine, syncMgr *en
 				writeJSONError(w, http.StatusNotFound, err.Error())
 				return
 			}
+			eng.InvalidateHealth(id)
 			writeJSON(w, http.StatusOK, updated)
 		case http.MethodDelete:
 			if err := eng.Store().Delete(id); err != nil {
 				writeJSONError(w, http.StatusNotFound, err.Error())
 				return
 			}
+			eng.InvalidateHealth(id)
 			writeJSON(w, http.StatusOK, map[string]string{"deleted": id})
 		default:
 			writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")

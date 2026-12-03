@@ -32,6 +32,21 @@ func TestNormalizeRemoteSourcesURL(t *testing.T) {
 	if !gh2 || p2 != "https://raw.githubusercontent.com/alice/my-sources/dev/sources.json" {
 		t.Fatalf("unexpected gh expansion: %s (gh=%v)", p2, gh2)
 	}
+
+	p3, api3, gh3, err := NormalizeRemoteSourcesURLWithDefault("alice/kv-scraper-sources", "git.example.org")
+	if err != nil {
+		t.Fatalf("unexpected bare owner/repo err: %v", err)
+	}
+	if gh3 || p3 != "https://git.example.org/alice/kv-scraper-sources/raw/branch/main/sources.json" ||
+		api3 != "https://git.example.org/api/v1/repos/alice/kv-scraper-sources/raw/sources.json?ref=main" {
+		t.Fatalf("unexpected bare owner/repo expansion: p3=%s api3=%s gh3=%v", p3, api3, gh3)
+	}
+
+	p4, api4, gh4, err := NormalizeRemoteSourcesURLWithDefault("fj:alice/kv-scraper-sources@dev", "git.example.org")
+	if err != nil || gh4 || p4 != "https://git.example.org/alice/kv-scraper-sources/raw/branch/dev/sources.json" ||
+		api4 != "https://git.example.org/api/v1/repos/alice/kv-scraper-sources/raw/sources.json?ref=dev" {
+		t.Fatalf("unexpected fj shorthand: p4=%s api4=%s gh4=%v err=%v", p4, api4, gh4, err)
+	}
 }
 
 func TestSyncManager_ForgejoFallbackAndEmptySafetyGuard(t *testing.T) {

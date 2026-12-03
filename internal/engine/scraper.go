@@ -27,6 +27,8 @@ type ScraperEngine struct {
 	allowLocal  bool
 	selfBaseURL string
 	transport   *http.Transport
+	healthMu    sync.RWMutex
+	healthCache map[string]model.SourceHealth
 }
 
 func NewScraperEngine(store *Store, allowLocal bool, selfBaseURL string) *ScraperEngine {
@@ -41,6 +43,7 @@ func NewScraperEngine(store *Store, allowLocal bool, selfBaseURL string) *Scrape
 		allowLocal:  allowLocal,
 		selfBaseURL: strings.TrimRight(selfBaseURL, "/"),
 		transport:   tr,
+		healthCache: make(map[string]model.SourceHealth),
 	}
 }
 

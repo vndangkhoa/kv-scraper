@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>KV Scraper — External Provider Manager</title>
+  <title>KV Scraper</title>
   <style>
     :root {
       --bg: #0f1117;
@@ -13,19 +13,20 @@
       --muted: #9ca3af;
       --accent: #eab308;
       --green: #22c55e;
+      --amber: #f59e0b;
       --red: #ef4444;
     }
     * { box-sizing: border-box; }
     body {
       margin: 0; font-family: system-ui, -apple-system, sans-serif;
-      background: var(--bg); color: var(--text); line-height: 1.5;
+      background: var(--bg); color: var(--text); line-height: 1.45;
     }
-    .wrap { max-width: 980px; margin: 0 auto; padding: 24px 16px 64px; }
-    h1 { margin: 0 0 6px; font-size: 1.5rem; }
-    .sub { color: var(--muted); font-size: 0.9rem; margin-bottom: 20px; }
+    .wrap { max-width: 920px; margin: 0 auto; padding: 24px 16px 64px; }
+    h1 { margin: 0; font-size: 1.4rem; }
+    .sub { color: var(--muted); font-size: 0.88rem; margin-top: 4px; }
     .card {
       background: var(--card); border: 1px solid var(--border);
-      border-radius: 12px; padding: 18px; margin-bottom: 18px;
+      border-radius: 12px; padding: 16px; margin-bottom: 16px;
     }
     .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
     .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
@@ -38,26 +39,40 @@
     textarea { font-family: ui-monospace, monospace; font-size: 0.82rem; min-height: 120px; }
     button {
       background: var(--accent); color: #111; border: 0; border-radius: 8px;
-      padding: 8px 14px; font-weight: 600; cursor: pointer; font-size: 0.88rem;
+      padding: 8px 14px; font-weight: 600; cursor: pointer; font-size: 0.86rem;
     }
     button.sec { background: #262c3a; color: var(--text); }
     button.danger { background: rgba(239,68,68,.18); color: #fca5a5; border: 1px solid rgba(239,68,68,.35); }
     button:disabled { opacity: 0.5; cursor: not-allowed; }
     .pill {
-      display: inline-block; padding: 2px 8px; border-radius: 999px;
-      font-size: 0.75rem; background: #262c3a; color: var(--muted);
+      display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px; border-radius: 999px;
+      font-size: 0.74rem; background: #262c3a; color: var(--muted); font-weight: 500;
     }
-    .pill.ok { background: rgba(34,197,94,.18); color: #86efac; }
-    .switch { position: relative; display: inline-flex; align-items: center; gap: 8px; cursor: pointer; }
-    .switch input { width: auto; }
-    .msg { padding: 10px 12px; border-radius: 8px; margin-bottom: 14px; font-size: 0.88rem; }
+    .pill.healthy { background: rgba(34,197,94,.16); color: #86efac; }
+    .pill.empty { background: rgba(245,158,11,.16); color: #fcd34d; }
+    .pill.error { background: rgba(239,68,68,.16); color: #fca5a5; }
+    .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; background: #6b7280; }
+    .dot.healthy { background: var(--green); }
+    .dot.empty { background: var(--amber); }
+    .dot.error { background: var(--red); }
+    .msg { padding: 10px 12px; border-radius: 8px; margin-bottom: 14px; font-size: 0.86rem; }
     .msg.ok { background: rgba(34,197,94,.15); border: 1px solid rgba(34,197,94,.35); color: #bbf7d0; }
     .msg.err { background: rgba(239,68,68,.15); border: 1px solid rgba(239,68,68,.35); color: #fecaca; }
-    details summary { cursor: pointer; color: var(--accent); font-size: 0.88rem; margin: 10px 0; }
+    details summary { cursor: pointer; color: var(--accent); font-size: 0.88rem; font-weight: 600; }
     .src-card {
-      border: 1px solid var(--border); border-radius: 10px; padding: 14px;
+      border: 1px solid var(--border); border-radius: 10px; padding: 13px;
       background: #121620; margin-top: 10px;
     }
+    .toggle {
+      position: relative; width: 42px; height: 22px; border-radius: 999px; border: 0;
+      background: #3f3f46; padding: 0; cursor: pointer; transition: background .15s;
+    }
+    .toggle.on { background: var(--green); }
+    .toggle::after {
+      content: ''; position: absolute; top: 3px; left: 3px; width: 16px; height: 16px;
+      border-radius: 50%; background: #fff; transition: transform .15s;
+    }
+    .toggle.on::after { transform: translateX(20px); }
     code { background: #0b0d12; padding: 2px 6px; border-radius: 4px; font-size: 0.85em; }
   </style>
 </head>
@@ -65,25 +80,28 @@
 <div class="wrap">
   <div class="row" style="justify-content:space-between; margin-bottom:14px;">
     <div>
-      <h1>KV Scraper — External Provider Manager</h1>
-      <div class="sub">Inject your REST JSON source links here. Core client apps (KV-Netflix Web/Mobile/TV) connect to this single URL and automatically deduplicate movies & merge servers.</div>
+      <h1>KV Scraper</h1>
+      <div class="sub">Inject external REST JSON links and monitor source health for KV-Netflix Web, Mobile, and TV.</div>
     </div>
     <div class="row">
-      <button id="copyAddonBtn" class="sec">Copy Provider URL</button>
-      <button id="loadDemoBtn" class="sec">Load Legal Demo (2 Mirrors)</button>
+      <button id="checkAllHealthBtn" class="sec">Check All Health</button>
+      <button id="syncTopBtn" class="sec">Sync Now</button>
     </div>
   </div>
 
   <div class="card">
-    <div class="row">
+    <div class="row" style="justify-content:space-between;">
       <div style="flex:1; min-width:240px;">
-        <label>Provider Addon URL (paste this into KV-Netflix → Sources)</label>
-        <input id="addonUrlDisplay" type="text" readonly />
-      </div>
-      <div style="flex:1; min-width:220px;">
-        <label>Admin Token <span id="authBadge" class="pill">Checking...</span></label>
+        <label>Short Inject Link (paste this into KV-Netflix → Sources)</label>
         <div class="row">
-          <input id="tokenInput" type="password" placeholder="Enter staging admin token" style="flex:1;" />
+          <input id="shortHostInput" type="text" readonly style="flex:1; font-weight:600; color:var(--accent);" />
+          <button id="copyShortBtn">Copy Link</button>
+        </div>
+      </div>
+      <div id="tokenGate" style="display:none; flex:1; min-width:220px;">
+        <label>Admin Token <span id="authBadge" class="pill">Required</span></label>
+        <div class="row">
+          <input id="tokenInput" type="password" placeholder="Enter admin token" style="flex:1;" />
           <button id="saveTokenBtn" class="sec">Unlock</button>
         </div>
       </div>
@@ -93,150 +111,108 @@
   <div id="statusBox"></div>
 
   <div class="card">
-    <div class="row" style="justify-content:space-between; margin-bottom:10px;">
-      <strong>Remote URL Sync (Forgejo / GitHub)</strong>
-      <span id="syncTokenBadge" class="pill">No Repo Token</span>
-    </div>
-    <div class="grid">
-      <div style="grid-column: 1 / -1;">
-        <label>Remote Sources Repo or JSON URL (e.g. <code>https://git.khoavo.myds.me/vndangkhoa/kv-scraper-sources</code>)</label>
-        <input id="syncUrl" placeholder="https://git.khoavo.myds.me/owner/repo" />
-      </div>
+    <div class="row" style="justify-content:space-between; margin-bottom:6px;">
       <div>
-        <label>Read Token (for private Forgejo/GitHub repos, stored server-side)</label>
-        <input id="syncToken" type="password" placeholder="Leave blank to keep existing saved token" />
+        <strong>Sources &amp; Live Health (<span id="sourceCount">0</span>)</strong>
+        <span id="healthSummary" style="margin-left:8px; font-size:0.82rem; color:var(--muted);">Checking...</span>
       </div>
-      <div>
-        <label>Sync Mode</label>
-        <select id="syncMode">
-          <option value="replace">replace (mirror remote JSON)</option>
-          <option value="merge">merge (upsert by source ID)</option>
-        </select>
-      </div>
-      <div>
-        <label>Auto-Sync Interval (minutes, 0 = manual)</label>
-        <input id="syncInterval" type="number" min="0" value="0" />
-      </div>
-    </div>
-    <div class="row" style="margin-top:12px;">
-      <button id="saveAndSyncBtn">Save &amp; Sync Now</button>
-      <button id="syncNowBtn" class="sec">Sync Now</button>
-      <button id="clearSyncTokenBtn" class="sec">Clear Saved Token</button>
-    </div>
-    <div id="syncStatusLine" style="margin-top:10px; font-size:0.84rem; color:var(--muted);"></div>
-  </div>
-
-  <div class="card">
-    <div class="row" style="justify-content:space-between; margin-bottom:10px;">
-      <strong id="formTitle">Add / Edit Source</strong>
-      <div class="row">
-        <button id="tabFormBtn" class="sec">Form Editor</button>
-        <button id="tabJsonBtn" class="sec">Bulk JSON Import / Export</button>
-      </div>
-    </div>
-
-    <div id="formPanel">
-      <div class="grid">
-        <div>
-          <label>Source Name (Server Prefix, e.g. My Source)</label>
-          <input id="fName" placeholder="My Source" />
-        </div>
-        <div>
-          <label>Source ID (optional slug)</label>
-          <input id="fId" placeholder="auto-generated-from-name" />
-        </div>
-        <div>
-          <label>Base URL</label>
-          <input id="fBaseUrl" placeholder="https://api.example.com" />
-        </div>
-        <div>
-          <label>Image CDN Base URL (optional)</label>
-          <input id="fImageBase" placeholder="https://cdn.example.com" />
-        </div>
-        <div>
-          <label>Failover Mirrors (comma-separated, optional)</label>
-          <input id="fMirrors" placeholder="https://mirror1.example.com, https://mirror2.example.com" />
-        </div>
-        <div>
-          <label>Timeout (seconds)</label>
-          <input id="fTimeout" type="number" value="15" />
-        </div>
-      </div>
-
-      <h4 style="margin:14px 0 8px; font-size:0.9rem; color:var(--muted);">Endpoint Templates (use <code>{baseUrl}</code>, <code>{page}</code>, <code>{category}</code>, <code>{country}</code>, <code>{query}</code>, <code>{slug}</code>)</h4>
-      <div class="grid">
-        <div>
-          <label>Home URL</label>
-          <input id="eHome" placeholder="{baseUrl}/list?page={page}" />
-        </div>
-        <div>
-          <label>Category / Genre URL</label>
-          <input id="eCategory" placeholder="{baseUrl}/genre/{category}?page={page}" />
-        </div>
-        <div>
-          <label>Search URL</label>
-          <input id="eSearch" placeholder="{baseUrl}/search?q={query}&page={page}" />
-        </div>
-        <div>
-          <label>Detail URL</label>
-          <input id="eDetail" placeholder="{baseUrl}/movie/{slug}" />
-        </div>
-        <div>
-          <label>List URL override (optional)</label>
-          <input id="eList" placeholder="{baseUrl}/list/{category}?page={page}" />
-        </div>
-        <div>
-          <label>List Slugs (comma-separated, e.g. phim-le,phim-bo)</label>
-          <input id="eListSlugs" placeholder="movies,series,animation" />
-        </div>
-        <div>
-          <label>Country URL (optional)</label>
-          <input id="eCountry" placeholder="{baseUrl}/country/{country}?page={page}" />
-        </div>
-        <div>
-          <label>Country Slugs (comma-separated, optional)</label>
-          <input id="eCountrySlugs" placeholder="us,kr,jp,vn" />
-        </div>
-      </div>
-
-      <details>
-        <summary>Advanced Field Mappings (comma-separated dot paths — defaults work for most APIs)</summary>
-        <div class="grid">
-          <div><label>List Items Path</label><input id="mListItems" placeholder="data.items,items,results,movies,data" /></div>
-          <div><label>Image Domain Path</label><input id="mImageDomain" placeholder="data.APP_DOMAIN_CDN_IMAGE,imageBaseUrl" /></div>
-          <div><label>Detail Movie Path</label><input id="mDetailMovie" placeholder="data.item,movie,item,data" /></div>
-          <div><label>Detail Episodes Path</label><input id="mDetailEps" placeholder="data.item.episodes,data.episodes,episodes" /></div>
-          <div><label>Title Path</label><input id="mTitle" placeholder="name,title" /></div>
-          <div><label>Slug Path</label><input id="mSlug" placeholder="slug,id" /></div>
-          <div><label>Thumbnail Path</label><input id="mThumb" placeholder="poster_url,thumb_url,thumbnail" /></div>
-          <div><label>Stream URL Path</label><input id="mStream" placeholder="link_m3u8,stream_url,url,m3u8" /></div>
-        </div>
-      </details>
-
-      <div class="row" style="margin-top:12px;">
-        <button id="saveSourceBtn">Save Source</button>
-        <button id="testSourceBtn" class="sec">Test Connection</button>
-        <button id="resetFormBtn" class="sec">Reset</button>
-      </div>
-      <div id="testResultBox" style="margin-top:10px;"></div>
-    </div>
-
-    <div id="jsonPanel" style="display:none;">
-      <label>Paste JSON SourceConfig (single object, array, or { "sources": [...] })</label>
-      <textarea id="bulkJson"></textarea>
-      <div class="row" style="margin-top:10px;">
-        <button id="importJsonBtn">Import JSON</button>
-        <button id="exportJsonBtn" class="sec">Load Current Export</button>
-      </div>
-    </div>
-  </div>
-
-  <div class="card">
-    <div class="row" style="justify-content:space-between;">
-      <strong>Injected Sources (<span id="sourceCount">0</span>)</strong>
       <button id="refreshListBtn" class="sec">Refresh</button>
     </div>
     <div id="sourcesList"></div>
+  </div>
+
+  <div class="card">
+    <div class="row" style="justify-content:space-between; margin-bottom:10px;">
+      <strong>Remote Git Sync (Forgejo / GitHub)</strong>
+      <span id="syncTokenBadge" class="pill">No Repo Token</span>
+    </div>
+    <div class="row">
+      <input id="syncUrl" placeholder="owner/repo (e.g. vndangkhoa/kv-scraper-sources) or full URL" style="flex:1; min-width:240px;" />
+      <button id="saveAndSyncBtn">Save &amp; Sync</button>
+    </div>
+    <div id="syncStatusLine" style="margin-top:8px; font-size:0.83rem; color:var(--muted);"></div>
+
+    <details style="margin-top:10px;">
+      <summary>Sync Options (Private Repo Token, Mode &amp; Schedule)</summary>
+      <div class="grid" style="margin-top:10px;">
+        <div>
+          <label>Repo Token (saved server-side)</label>
+          <input id="syncToken" type="password" placeholder="Leave blank to keep saved token" />
+        </div>
+        <div>
+          <label>Sync Mode</label>
+          <select id="syncMode">
+            <option value="replace">replace (mirror remote JSON)</option>
+            <option value="merge">merge (upsert by source ID)</option>
+          </select>
+        </div>
+        <div>
+          <label>Auto-Sync Interval (minutes, 0 = manual)</label>
+          <input id="syncInterval" type="number" min="0" value="0" />
+        </div>
+      </div>
+      <div class="row" style="margin-top:10px;">
+        <button id="clearSyncTokenBtn" class="sec">Clear Saved Token</button>
+      </div>
+    </details>
+  </div>
+
+  <div class="card">
+    <details id="editorDetails">
+      <summary id="formTitle">Add / Edit Source or Bulk JSON</summary>
+      <div class="row" style="margin:12px 0;">
+        <button id="tabFormBtn" class="sec">Form Editor</button>
+        <button id="tabJsonBtn" class="sec">Bulk JSON Import / Export</button>
+        <button id="loadDemoBtn" class="sec">Load Legal Demo (2 Mirrors)</button>
+      </div>
+
+      <div id="formPanel">
+        <div class="grid">
+          <div><label>Source Name</label><input id="fName" placeholder="My Source" /></div>
+          <div><label>Source ID (optional)</label><input id="fId" placeholder="auto-generated" /></div>
+          <div><label>Base URL</label><input id="fBaseUrl" placeholder="https://api.example.com" /></div>
+          <div><label>Image CDN Base URL (optional)</label><input id="fImageBase" placeholder="https://cdn.example.com" /></div>
+          <div><label>Mirrors (comma-separated)</label><input id="fMirrors" placeholder="https://mirror1.example.com" /></div>
+          <div><label>Timeout (seconds)</label><input id="fTimeout" type="number" value="15" /></div>
+          <div><label>Home URL</label><input id="eHome" placeholder="{baseUrl}/list?page={page}" /></div>
+          <div><label>Category / Genre URL</label><input id="eCategory" placeholder="{baseUrl}/genre/{category}?page={page}" /></div>
+          <div><label>Search URL</label><input id="eSearch" placeholder="{baseUrl}/search?q={query}&page={page}" /></div>
+          <div><label>Detail URL</label><input id="eDetail" placeholder="{baseUrl}/movie/{slug}" /></div>
+          <div><label>List URL override</label><input id="eList" placeholder="{baseUrl}/list/{category}?page={page}" /></div>
+          <div><label>List Slugs (comma-separated)</label><input id="eListSlugs" placeholder="movies,series" /></div>
+          <div><label>Country URL</label><input id="eCountry" placeholder="{baseUrl}/country/{country}?page={page}" /></div>
+          <div><label>Country Slugs (comma-separated)</label><input id="eCountrySlugs" placeholder="us,kr,jp,vn" /></div>
+        </div>
+        <details style="margin-top:10px;">
+          <summary>Advanced Field Mappings (JSON dot paths)</summary>
+          <div class="grid" style="margin-top:8px;">
+            <div><label>List Items Path</label><input id="mListItems" placeholder="data.items,items,results,movies,data" /></div>
+            <div><label>Image Domain Path</label><input id="mImageDomain" placeholder="data.APP_DOMAIN_CDN_IMAGE,imageBaseUrl" /></div>
+            <div><label>Detail Movie Path</label><input id="mDetailMovie" placeholder="data.item,movie,item,data" /></div>
+            <div><label>Detail Episodes Path</label><input id="mDetailEps" placeholder="data.item.episodes,data.episodes,episodes" /></div>
+            <div><label>Title Path</label><input id="mTitle" placeholder="name,title" /></div>
+            <div><label>Slug Path</label><input id="mSlug" placeholder="slug,id" /></div>
+            <div><label>Thumbnail Path</label><input id="mThumb" placeholder="poster_url,thumb_url,thumbnail" /></div>
+            <div><label>Stream URL Path</label><input id="mStream" placeholder="link_m3u8,stream_url,url,m3u8" /></div>
+          </div>
+        </details>
+        <div class="row" style="margin-top:12px;">
+          <button id="saveSourceBtn">Save Source</button>
+          <button id="testSourceBtn" class="sec">Test Connection</button>
+          <button id="resetFormBtn" class="sec">Reset</button>
+        </div>
+        <div id="testResultBox" style="margin-top:10px;"></div>
+      </div>
+
+      <div id="jsonPanel" style="display:none;">
+        <label>Paste JSON SourceConfig (single object, array, or { "sources": [...] })</label>
+        <textarea id="bulkJson"></textarea>
+        <div class="row" style="margin-top:10px;">
+          <button id="importJsonBtn">Import JSON</button>
+          <button id="exportJsonBtn" class="sec">Load Current Export</button>
+        </div>
+      </div>
+    </details>
   </div>
 </div>
 
@@ -249,7 +225,6 @@ if (location.hash.startsWith('#token=')) {
   history.replaceState(null, '', location.pathname + location.search);
 }
 $('tokenInput').value = token;
-$('addonUrlDisplay').value = location.origin;
 
 function showMsg(text, ok=true) {
   $('statusBox').innerHTML = `<div class="msg ${ok?'ok':'err'}">${esc(text)}</div>`;
@@ -309,38 +284,89 @@ function fillForm(s) {
   $('mDetailMovie').value = f.detailMoviePath||''; $('mDetailEps').value = f.detailEpisodesPath||'';
   $('mTitle').value = f.title||''; $('mSlug').value = f.slug||'';
   $('mThumb').value = f.thumbnail||''; $('mStream').value = f.episodeStream||'';
+  $('editorDetails').open = true;
   $('tabFormBtn').click();
-  window.scrollTo({top:0, behavior:'smooth'});
+  $('editorDetails').scrollIntoView({behavior:'smooth'});
 }
-async function loadSources() {
-  try {
-    const health = await fetch('/api/health').then(r=>r.json());
-    $('authBadge').textContent = health.authRequired ? (token ? 'Unlocked' : 'Token Required') : 'Open';
-    $('authBadge').className = 'pill ' + ((!health.authRequired || token) ? 'ok' : '');
-    const data = await api('/api/sources');
-    const list = data.sources || [];
-    $('sourceCount').textContent = list.length;
-    $('sourcesList').innerHTML = list.length ? list.map(s => `
+
+function renderSources() {
+  const list = window._sources || [];
+  const hMap = window._healthMap || {};
+  $('sourceCount').textContent = list.length;
+  const hVals = Object.values(hMap);
+  if (hVals.length > 0) {
+    const healthy = hVals.filter(x=>x.status==='healthy').length;
+    const errs = hVals.filter(x=>x.status==='error').length;
+    $('healthSummary').textContent = `${healthy} healthy` + (errs ? ` • ${errs} error` : '');
+  } else {
+    $('healthSummary').textContent = list.length ? 'Probing health...' : '';
+  }
+
+  $('sourcesList').innerHTML = list.length ? list.map(s => {
+    const h = hMap[s.id];
+    const st = h ? h.status : (s.enabled ? 'checking' : 'disabled');
+    let badgeTxt = st === 'healthy'
+      ? `Healthy • ${h.itemCount} items • ${h.latencyMs}ms`
+      : st === 'empty'
+      ? `Empty • 0 items • ${h.latencyMs}ms`
+      : st === 'error'
+      ? `Unhealthy • ${h.latencyMs}ms`
+      : st === 'disabled'
+      ? 'Disabled'
+      : 'Checking...';
+    const errLine = (h && h.error) ? `<div style="font-size:0.78rem; color:#fca5a5; margin-top:4px;">${esc(h.error)}</div>` : '';
+    return `
       <div class="src-card">
         <div class="row" style="justify-content:space-between;">
-          <div>
-            <strong>${esc(s.name)}</strong> <span class="pill">${esc(s.id)}</span>
-            <span class="pill ${s.enabled?'ok':''}">${s.enabled?'Enabled':'Disabled'}</span>
-            <div style="font-size:0.82rem; color:var(--muted); margin-top:4px;">${esc(s.baseUrl)}</div>
+          <div style="min-width:220px; flex:1;">
+            <div class="row" style="gap:8px;">
+              <span class="dot ${esc(st)}"></span>
+              <strong>${esc(s.name)}</strong>
+              <span class="pill ${esc(st)}">${esc(badgeTxt)}</span>
+            </div>
+            <div style="font-size:0.8rem; color:var(--muted); margin-top:4px;">${esc(s.baseUrl)}</div>
+            ${errLine}
           </div>
           <div class="row">
-            <button class="sec" onclick='toggleSource("${esc(s.id)}", ${!s.enabled})'>${s.enabled?'Disable':'Enable'}</button>
+            <button class="toggle ${s.enabled?'on':''}" title="${s.enabled?'Disable':'Enable'}" onclick='toggleSource("${esc(s.id)}", ${!s.enabled})'></button>
+            <button class="sec" onclick='checkOne("${esc(s.id)}")'>Check</button>
             <button class="sec" onclick='editSource("${esc(s.id)}")'>Edit</button>
             <button class="danger" onclick='deleteSource("${esc(s.id)}")'>Delete</button>
           </div>
         </div>
       </div>
-    `).join('') : '<div style="color:var(--muted); padding:14px 0;">No external sources injected yet. Add one above or click Load Legal Demo.</div>';
-    window._sources = list;
+    `;
+  }).join('') : '<div style="color:var(--muted); padding:10px 0;">No sources injected yet.</div>';
+}
+
+async function loadHealth(force=false) {
+  try {
+    const d = await api('/api/sources/health' + (force ? '?refresh=1' : ''));
+    const map = {};
+    (d.health || []).forEach(h => { map[h.id] = h; });
+    window._healthMap = map;
+    renderSources();
+  } catch {}
+}
+
+async function loadSources(forceHealth=false) {
+  try {
+    const health = await fetch('/api/health').then(r=>r.json());
+    $('shortHostInput').value = health.shortHost || location.host;
+    $('tokenGate').style.display = health.authRequired ? 'block' : 'none';
+    if (health.authRequired) {
+      $('authBadge').textContent = token ? 'Unlocked' : 'Required';
+      $('authBadge').className = 'pill ' + (token ? 'healthy' : 'error');
+    }
+    const data = await api('/api/sources');
+    window._sources = data.sources || [];
+    renderSources();
+    loadHealth(forceHealth);
   } catch (e) {
     $('sourcesList').innerHTML = `<div class="msg err" style="margin-top:10px;">${esc(e.message)}</div>`;
   }
 }
+
 async function loadSyncStatus() {
   try {
     const st = await api('/api/sync');
@@ -348,76 +374,71 @@ async function loadSyncStatus() {
     $('syncMode').value = st.mode || 'replace';
     $('syncInterval').value = st.autoSyncMinutes || 0;
     $('syncTokenBadge').textContent = st.hasToken ? 'Token Saved' : 'No Repo Token';
-    $('syncTokenBadge').className = 'pill ' + (st.hasToken ? 'ok' : '');
+    $('syncTokenBadge').className = 'pill ' + (st.hasToken ? 'healthy' : '');
     let line = st.lastSyncAt ? `Last sync: ${new Date(st.lastSyncAt).toLocaleString()} — applied ${st.lastSyncCount || 0} source(s).` : 'Not synced yet.';
     if (st.lastSyncError) line += ` Error: ${st.lastSyncError}`;
     $('syncStatusLine').textContent = line;
     $('syncStatusLine').style.color = st.lastSyncError ? '#fca5a5' : 'var(--muted)';
-  } catch (e) {
-    $('syncStatusLine').textContent = e.message;
-  }
+  } catch {}
 }
+
 window.toggleSource = async (id, enabled) => {
-  try { await api('/api/sources/' + encodeURIComponent(id), {method:'PATCH', body: JSON.stringify({enabled})}); loadSources(); }
+  try { await api('/api/sources/' + encodeURIComponent(id), {method:'PATCH', body: JSON.stringify({enabled})}); loadSources(true); }
   catch (e) { showMsg(e.message, false); }
+};
+window.checkOne = async (id) => {
+  try {
+    const h = await api('/api/sources/' + encodeURIComponent(id) + '/health', {method:'POST'});
+    window._healthMap = window._healthMap || {};
+    window._healthMap[id] = h;
+    renderSources();
+  } catch (e) { showMsg(e.message, false); }
 };
 window.editSource = (id) => {
   const s = (window._sources||[]).find(x=>x.id===id); if (s) fillForm(s);
 };
 window.deleteSource = async (id) => {
-  try { await api('/api/sources/' + encodeURIComponent(id), {method:'DELETE'}); showMsg('Source deleted.'); loadSources(); }
+  try { await api('/api/sources/' + encodeURIComponent(id), {method:'DELETE'}); showMsg('Source deleted.'); loadSources(false); }
   catch (e) { showMsg(e.message, false); }
 };
 
-$('saveTokenBtn').onclick = () => { token = $('tokenInput').value.trim(); localStorage.setItem('kv_scraper_token', token); loadSyncStatus(); loadSources(); };
-$('saveAndSyncBtn').onclick = async () => {
+$('saveTokenBtn').onclick = () => { token = $('tokenInput').value.trim(); localStorage.setItem('kv_scraper_token', token); loadSyncStatus(); loadSources(false); };
+$('copyShortBtn').onclick = () => { navigator.clipboard.writeText($('shortHostInput').value); showMsg('Copied ' + $('shortHostInput').value); };
+$('checkAllHealthBtn').onclick = () => loadHealth(true);
+$('refreshListBtn').onclick = () => loadSources(false);
+
+async function doSync(withInput) {
   try {
-    const r = await api('/api/sync', {
-      method: 'POST',
-      body: JSON.stringify({
-        url: $('syncUrl').value.trim(),
-        token: $('syncToken').value.trim(),
-        mode: $('syncMode').value,
-        autoSyncMinutes: parseInt($('syncInterval').value || '0', 10)
-      })
-    });
-    $('syncToken').value = '';
+    const body = withInput ? {
+      url: $('syncUrl').value.trim(),
+      token: $('syncToken').value.trim(),
+      mode: $('syncMode').value,
+      autoSyncMinutes: parseInt($('syncInterval').value || '0', 10)
+    } : {};
+    const r = await api('/api/sync', {method:'POST', body: JSON.stringify(body)});
+    if (withInput) $('syncToken').value = '';
     showMsg(`Synced cleanly (${r.imported} source(s) applied).`);
     loadSyncStatus();
-    loadSources();
+    loadSources(true);
   } catch (e) { showMsg(e.message, false); loadSyncStatus(); }
-};
-$('syncNowBtn').onclick = async () => {
-  try {
-    const r = await api('/api/sync', {method: 'POST', body: JSON.stringify({})});
-    showMsg(`Synced cleanly (${r.imported} source(s) applied).`);
-    loadSyncStatus();
-    loadSources();
-  } catch (e) { showMsg(e.message, false); loadSyncStatus(); }
-};
+}
+$('saveAndSyncBtn').onclick = () => doSync(true);
+$('syncTopBtn').onclick = () => doSync(false);
 $('clearSyncTokenBtn').onclick = async () => {
   try {
-    await api('/api/sync', {
-      method: 'PUT',
-      body: JSON.stringify({
-        url: $('syncUrl').value.trim(),
-        clearToken: true,
-        mode: $('syncMode').value,
-        autoSyncMinutes: parseInt($('syncInterval').value || '0', 10)
-      })
-    });
+    await api('/api/sync', {method:'PUT', body: JSON.stringify({url: $('syncUrl').value.trim(), clearToken:true, mode:$('syncMode').value, autoSyncMinutes:parseInt($('syncInterval').value||'0',10)})});
     $('syncToken').value = '';
     showMsg('Cleared saved repo token.');
     loadSyncStatus();
   } catch (e) { showMsg(e.message, false); }
 };
-$('copyAddonBtn').onclick = () => { navigator.clipboard.writeText(location.origin); showMsg('Copied ' + location.origin); };
+
 $('loadDemoBtn').onclick = async () => {
-  try { const r = await api('/api/sources/demo', {method:'POST'}); showMsg(`Loaded ${r.imported} legal demo sources.`); loadSources(); }
+  try { const r = await api('/api/sources/demo', {method:'POST'}); showMsg(`Loaded ${r.imported} legal demo sources.`); loadSources(true); }
   catch (e) { showMsg(e.message, false); }
 };
 $('saveSourceBtn').onclick = async () => {
-  try { const r = await api('/api/sources', {method:'POST', body: JSON.stringify(readForm())}); showMsg(`Saved source "${r.name}" (${r.id}).`); loadSources(); }
+  try { const r = await api('/api/sources', {method:'POST', body: JSON.stringify(readForm())}); showMsg(`Saved "${r.name}".`); loadSources(true); }
   catch (e) { showMsg(e.message, false); }
 };
 $('testSourceBtn').onclick = async () => {
@@ -430,7 +451,6 @@ $('testSourceBtn').onclick = async () => {
   }
 };
 $('resetFormBtn').onclick = () => fillForm({});
-$('refreshListBtn').onclick = loadSources;
 $('tabFormBtn').onclick = () => { $('formPanel').style.display='block'; $('jsonPanel').style.display='none'; };
 $('tabJsonBtn').onclick = () => { $('formPanel').style.display='none'; $('jsonPanel').style.display='block'; };
 $('exportJsonBtn').onclick = async () => {
@@ -442,12 +462,12 @@ $('importJsonBtn').onclick = async () => {
     const body = JSON.parse($('bulkJson').value);
     const r = await api('/api/sources/import', {method:'POST', body: JSON.stringify(body)});
     showMsg(`Imported ${r.imported} source(s).`);
-    loadSources();
+    loadSources(true);
   } catch (e) { showMsg(e.message, false); }
 };
 
 loadSyncStatus();
-loadSources();
+loadSources(false);
 </script>
 </body>
 </html>

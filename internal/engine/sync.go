@@ -19,12 +19,13 @@ import (
 
 // SyncManager fetches external sources JSON files (Forgejo, GitHub, or HTTPS) and applies them.
 type SyncManager struct {
-	mu         sync.RWMutex
-	filePath   string
-	cfg        model.SyncConfig
-	eng        *ScraperEngine
-	allowLocal bool
-	client     *http.Client
+	mu             sync.RWMutex
+	filePath       string
+	cfg            model.SyncConfig
+	eng            *ScraperEngine
+	allowLocal     bool
+	defaultGitHost string
+	client         *http.Client
 }
 
 func NewSyncManager(dataDir string, eng *ScraperEngine, allowLocal bool) (*SyncManager, error) {
@@ -44,6 +45,16 @@ func NewSyncManager(dataDir string, eng *ScraperEngine, allowLocal bool) (*SyncM
 		return nil, err
 	}
 	return m, nil
+}
+
+func (m *SyncManager) SetDefaultGitHost(host string) {
+	h := strings.TrimSpace(host)
+	h = strings.TrimPrefix(h, "https://")
+	h = strings.TrimPrefix(h, "http://")
+	h = strings.TrimRight(h, "/")
+	m.mu.Lock()
+	m.defaultGitHost = h
+	m.mu.Unlock()
 }
 
 func (m *SyncManager) load() error {
@@ -117,8 +128,11 @@ type SyncUpdateInput struct {
 
 func (m *SyncManager) UpdateConfig(in SyncUpdateInput) (model.SyncStatus, error) {
 	rawURL := strings.TrimSpace(in.URL)
+	m.mu.RLock()
+	defaultHost := m.defaultGitHost
+	m.mu.RUnlock()
 	if rawURL != "" {
-		primaryURL, forgejoAPIURL, _, err := NormalizeRemoteSourcesURL(rawURL)
+		primaryURL, forgejoAPIURL, _, err := NormalizeRemoteSourcesURLWithDefault(rawURL, defaultHost)
 		if err != nil {
 			return model.SyncStatus{}, err
 		}
@@ -214,13 +228,14 @@ func (m *SyncManager) FetchAndApply(ctx context.Context, overrideURL, overrideTo
 	if effMode != "merge" {
 		effMode = "replace"
 	}
+	defaultHost := m.defaultGitHost
 	m.mu.RUnlock()
 
 	if targetURL == "" {
 		return m.Status(), 0, fmt.Errorf("sync url is not configured")
 	}
 
-	primaryURL, forgejoAPIURL, isGitHub, err := NormalizeRemoteSourcesURL(targetURL)
+	primaryURL, forgejoAPIURL, isGitHub, err := NormalizeRemoteSourcesURLWithDefault(targetURL, defaultHost)
 	if err != nil {
 		return m.recordError(err), 0, err
 	}
@@ -249,6 +264,7 @@ func (m *SyncManager) FetchAndApply(ctx context.Context, overrideURL, overrideTo
 		if err != nil {
 			return m.recordError(err), 0, err
 		}
+		m.eng.InvalidateAllHealth()
 		appliedCount = len(applied)
 	}
 
@@ -357,32 +373,77 @@ func parseRemoteSourcesPayload(body []byte) ([]model.SourceConfig, error) {
 // NormalizeRemoteSourcesURL expands shorthand GitHub or Forgejo/Gitea repository URLs
 // into direct raw URLs plus a Forgejo API fallback URL for private repositories.
 func NormalizeRemoteSourcesURL(raw string) (primaryURL string, forgejoAPIURL string, isGitHub bool, err error) {
+	return NormalizeRemoteSourcesURLWithDefault(raw, "")
+}
+
+// NormalizeRemoteSourcesURLWithDefault expands bare owner/repo[@branch] and fj:owner/repo[@branch]
+// using defaultGitHost when set (falling back to GitHub raw for bare owner/repo when unset).
+func NormalizeRemoteSourcesURLWithDefault(raw, defaultGitHost string) (primaryURL string, forgejoAPIURL string, isGitHub bool, err error) {
 	s := strings.TrimSpace(raw)
 	if s == "" {
 		return "", "", false, fmt.Errorf("url is empty")
 	}
 
-	// Support gh:owner/repo[@branch]
-	if strings.HasPrefix(strings.ToLower(s), "gh:") {
-		rest := strings.TrimSpace(s[3:])
-		branch := "main"
+	parseShorthand := func(rest string) (owner, repo, branch, filePath string, ok bool) {
+		branch = "main"
 		if at := strings.Index(rest, "@"); at > 0 {
 			branch = strings.TrimSpace(rest[at+1:])
 			rest = strings.TrimSpace(rest[:at])
 		}
 		parts := strings.Split(strings.Trim(rest, "/"), "/")
 		if len(parts) < 2 {
-			return "", "", true, fmt.Errorf("invalid github shorthand %q", raw)
+			return "", "", "", "", false
 		}
-		filePath := "sources.json"
+		filePath = "sources.json"
 		if len(parts) > 2 {
 			filePath = strings.Join(parts[2:], "/")
 		}
-		u := fmt.Sprintf("https://raw.githubusercontent.com/%s/%s/%s/%s", parts[0], parts[1], url.PathEscape(branch), filePath)
+		return parts[0], strings.TrimSuffix(parts[1], ".git"), branch, filePath, true
+	}
+
+	// Support gh:owner/repo[@branch]
+	if strings.HasPrefix(strings.ToLower(s), "gh:") {
+		owner, repo, branch, filePath, ok := parseShorthand(strings.TrimSpace(s[3:]))
+		if !ok {
+			return "", "", true, fmt.Errorf("invalid github shorthand %q", raw)
+		}
+		u := fmt.Sprintf("https://raw.githubusercontent.com/%s/%s/%s/%s", owner, repo, url.PathEscape(branch), filePath)
 		return u, "", true, nil
 	}
 
+	// Support fj:owner/repo[@branch]
+	if strings.HasPrefix(strings.ToLower(s), "fj:") {
+		if strings.TrimSpace(defaultGitHost) == "" {
+			return "", "", false, fmt.Errorf("fj: shorthand requires DEFAULT_GIT_HOST to be configured")
+		}
+		owner, repo, branch, filePath, ok := parseShorthand(strings.TrimSpace(s[3:]))
+		if !ok {
+			return "", "", false, fmt.Errorf("invalid forgejo shorthand %q", raw)
+		}
+		host := strings.TrimRight(strings.TrimPrefix(strings.TrimPrefix(strings.TrimSpace(defaultGitHost), "https://"), "http://"), "/")
+		rawURL := fmt.Sprintf("https://%s/%s/%s/raw/branch/%s/%s", host, owner, repo, url.PathEscape(branch), filePath)
+		apiURL := fmt.Sprintf("https://%s/api/v1/repos/%s/%s/raw/%s?ref=%s", host, owner, repo, filePath, url.QueryEscape(branch))
+		return rawURL, apiURL, false, nil
+	}
+
+	// Support bare owner/repo[@branch] (when first segment has no '.' or ':')
 	if !strings.HasPrefix(s, "http://") && !strings.HasPrefix(s, "https://") {
+		if slashIdx := strings.Index(s, "/"); slashIdx > 0 {
+			firstSeg := s[:slashIdx]
+			if !strings.ContainsAny(firstSeg, ".:") {
+				owner, repo, branch, filePath, ok := parseShorthand(s)
+				if ok {
+					if strings.TrimSpace(defaultGitHost) != "" {
+						host := strings.TrimRight(strings.TrimPrefix(strings.TrimPrefix(strings.TrimSpace(defaultGitHost), "https://"), "http://"), "/")
+						rawURL := fmt.Sprintf("https://%s/%s/%s/raw/branch/%s/%s", host, owner, repo, url.PathEscape(branch), filePath)
+						apiURL := fmt.Sprintf("https://%s/api/v1/repos/%s/%s/raw/%s?ref=%s", host, owner, repo, filePath, url.QueryEscape(branch))
+						return rawURL, apiURL, false, nil
+					}
+					u := fmt.Sprintf("https://raw.githubusercontent.com/%s/%s/%s/%s", owner, repo, url.PathEscape(branch), filePath)
+					return u, "", true, nil
+				}
+			}
+		}
 		s = "https://" + s
 	}
 

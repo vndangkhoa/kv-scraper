@@ -170,6 +170,18 @@ type SyncStatus struct {
 	LastSyncCount   int       `json:"lastSyncCount"`
 }
 
+// SourceHealth reports live connectivity, latency, and item count for a single configured source.
+type SourceHealth struct {
+	ID        string    `json:"id"`
+	Name      string    `json:"name"`
+	Enabled   bool      `json:"enabled"`
+	Status    string    `json:"status"`
+	LatencyMs int64     `json:"latencyMs"`
+	ItemCount int       `json:"itemCount"`
+	Error     string    `json:"error,omitempty"`
+	CheckedAt time.Time `json:"checkedAt"`
+}
+
 // DefaultFieldMapping returns standard fallback dot-paths covering common REST JSON movie APIs.
 func DefaultFieldMapping() FieldMapping {
 	return FieldMapping{

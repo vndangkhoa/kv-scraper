@@ -32,7 +32,7 @@ func TestAPI_AdminAuthDemoAndMultiDetail(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewSyncManager: %v", err)
 	}
-	RegisterHandlers(mux, eng, syncMgr, "secret-token", ts.URL)
+	RegisterHandlers(mux, eng, syncMgr, "secret-token", ts.URL, "https://s.example.org")
 
 	// Unauthenticated POST to /api/sources/demo must be rejected.
 	resp, err := http.Post(ts.URL+"/api/sources/demo", "application/json", nil)
@@ -118,5 +118,64 @@ func TestAPI_AdminAuthDemoAndMultiDetail(t *testing.T) {
 	_, _ = rawBuf.ReadFrom(syncResp.Body)
 	if strings.Contains(rawBuf.String(), "super-private-token") || !strings.Contains(rawBuf.String(), `"hasToken":true`) {
 		t.Fatalf("expected redacted sync status with hasToken:true, got %s", rawBuf.String())
+	}
+
+	// Verify /api/health returns shortHost & publicUrl cleanly.
+	hResp, err := http.Get(ts.URL + "/api/health")
+	if err != nil {
+		t.Fatalf("get health: %v", err)
+	}
+	defer hResp.Body.Close()
+	var hMap map[string]any
+	if err := json.NewDecoder(hResp.Body).Decode(&hMap); err != nil {
+		t.Fatalf("decode health: %v", err)
+	}
+	if hMap["shortHost"] != "s.example.org" || hMap["publicUrl"] != "https://s.example.org" {
+		t.Fatalf("expected s.example.org in /api/health, got %+v", hMap)
+	}
+
+	// Verify /api/sources/health & /api/sources/{id}/health work cleanly.
+	shReq, _ := http.NewRequest(http.MethodGet, ts.URL+"/api/sources/health?refresh=1", nil)
+	shReq.Header.Set("Authorization", "Bearer secret-token")
+	shResp, err := http.DefaultClient.Do(shReq)
+	if err != nil {
+		t.Fatalf("get sources health: %v", err)
+	}
+	defer shResp.Body.Close()
+	if shResp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 on GET /api/sources/health, got %d", shResp.StatusCode)
+	}
+	var shBody struct {
+		Health []model.SourceHealth `json:"health"`
+	}
+	if err := json.NewDecoder(shResp.Body).Decode(&shBody); err != nil {
+		t.Fatalf("decode sources health: %v", err)
+	}
+	if len(shBody.Health) != 2 || shBody.Health[0].Status != "healthy" {
+		t.Fatalf("expected 2 healthy demo sources, got %+v", shBody.Health)
+	}
+}
+
+func TestAPI_OpenModeWithoutAdminToken(t *testing.T) {
+	dir := t.TempDir()
+	store, err := engine.NewStore(dir)
+	if err != nil {
+		t.Fatalf("NewStore: %v", err)
+	}
+	mux := http.NewServeMux()
+	ts := httptest.NewServer(WithCORS(mux))
+	defer ts.Close()
+
+	eng := engine.NewScraperEngine(store, true, ts.URL)
+	syncMgr, _ := engine.NewSyncManager(dir, eng, true)
+	RegisterHandlers(mux, eng, syncMgr, "", ts.URL, "")
+
+	resp, err := http.Get(ts.URL + "/api/sources/health")
+	if err != nil {
+		t.Fatalf("get open sources health: %v", err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 without token in open mode, got %d", resp.StatusCode)
 	}
 }
