@@ -1,0 +1,361 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>KV Scraper — External Provider Manager</title>
+  <style>
+    :root {
+      --bg: #0f1117;
+      --card: #171b24;
+      --border: #272d3d;
+      --text: #f3f4f6;
+      --muted: #9ca3af;
+      --accent: #eab308;
+      --green: #22c55e;
+      --red: #ef4444;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; font-family: system-ui, -apple-system, sans-serif;
+      background: var(--bg); color: var(--text); line-height: 1.5;
+    }
+    .wrap { max-width: 980px; margin: 0 auto; padding: 24px 16px 64px; }
+    h1 { margin: 0 0 6px; font-size: 1.5rem; }
+    .sub { color: var(--muted); font-size: 0.9rem; margin-bottom: 20px; }
+    .card {
+      background: var(--card); border: 1px solid var(--border);
+      border-radius: 12px; padding: 18px; margin-bottom: 18px;
+    }
+    .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+    label { display: block; font-size: 0.78rem; color: var(--muted); margin-bottom: 4px; }
+    input, textarea {
+      width: 100%; background: #0b0d12; color: var(--text);
+      border: 1px solid var(--border); border-radius: 8px;
+      padding: 8px 10px; font-size: 0.9rem; font-family: inherit;
+    }
+    textarea { font-family: ui-monospace, monospace; font-size: 0.82rem; min-height: 120px; }
+    button {
+      background: var(--accent); color: #111; border: 0; border-radius: 8px;
+      padding: 8px 14px; font-weight: 600; cursor: pointer; font-size: 0.88rem;
+    }
+    button.sec { background: #262c3a; color: var(--text); }
+    button.danger { background: rgba(239,68,68,.18); color: #fca5a5; border: 1px solid rgba(239,68,68,.35); }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+    .pill {
+      display: inline-block; padding: 2px 8px; border-radius: 999px;
+      font-size: 0.75rem; background: #262c3a; color: var(--muted);
+    }
+    .pill.ok { background: rgba(34,197,94,.18); color: #86efac; }
+    .switch { position: relative; display: inline-flex; align-items: center; gap: 8px; cursor: pointer; }
+    .switch input { width: auto; }
+    .msg { padding: 10px 12px; border-radius: 8px; margin-bottom: 14px; font-size: 0.88rem; }
+    .msg.ok { background: rgba(34,197,94,.15); border: 1px solid rgba(34,197,94,.35); color: #bbf7d0; }
+    .msg.err { background: rgba(239,68,68,.15); border: 1px solid rgba(239,68,68,.35); color: #fecaca; }
+    details summary { cursor: pointer; color: var(--accent); font-size: 0.88rem; margin: 10px 0; }
+    .src-card {
+      border: 1px solid var(--border); border-radius: 10px; padding: 14px;
+      background: #121620; margin-top: 10px;
+    }
+    code { background: #0b0d12; padding: 2px 6px; border-radius: 4px; font-size: 0.85em; }
+  </style>
+</head>
+<body>
+<div class="wrap">
+  <div class="row" style="justify-content:space-between; margin-bottom:14px;">
+    <div>
+      <h1>KV Scraper — External Provider Manager</h1>
+      <div class="sub">Inject your REST JSON source links here. Core client apps (KV-Netflix Web/Mobile/TV) connect to this single URL and automatically deduplicate movies & merge servers.</div>
+    </div>
+    <div class="row">
+      <button id="copyAddonBtn" class="sec">Copy Provider URL</button>
+      <button id="loadDemoBtn" class="sec">Load Legal Demo (2 Mirrors)</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="row">
+      <div style="flex:1; min-width:240px;">
+        <label>Provider Addon URL (paste this into KV-Netflix → Sources)</label>
+        <input id="addonUrlDisplay" type="text" readonly />
+      </div>
+      <div style="flex:1; min-width:220px;">
+        <label>Admin Token <span id="authBadge" class="pill">Checking...</span></label>
+        <div class="row">
+          <input id="tokenInput" type="password" placeholder="Enter staging admin token" style="flex:1;" />
+          <button id="saveTokenBtn" class="sec">Unlock</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="statusBox"></div>
+
+  <div class="card">
+    <div class="row" style="justify-content:space-between; margin-bottom:10px;">
+      <strong id="formTitle">Add / Edit Source</strong>
+      <div class="row">
+        <button id="tabFormBtn" class="sec">Form Editor</button>
+        <button id="tabJsonBtn" class="sec">Bulk JSON Import / Export</button>
+      </div>
+    </div>
+
+    <div id="formPanel">
+      <div class="grid">
+        <div>
+          <label>Source Name (Server Prefix, e.g. My Source)</label>
+          <input id="fName" placeholder="My Source" />
+        </div>
+        <div>
+          <label>Source ID (optional slug)</label>
+          <input id="fId" placeholder="auto-generated-from-name" />
+        </div>
+        <div>
+          <label>Base URL</label>
+          <input id="fBaseUrl" placeholder="https://api.example.com" />
+        </div>
+        <div>
+          <label>Image CDN Base URL (optional)</label>
+          <input id="fImageBase" placeholder="https://cdn.example.com" />
+        </div>
+        <div>
+          <label>Failover Mirrors (comma-separated, optional)</label>
+          <input id="fMirrors" placeholder="https://mirror1.example.com, https://mirror2.example.com" />
+        </div>
+        <div>
+          <label>Timeout (seconds)</label>
+          <input id="fTimeout" type="number" value="15" />
+        </div>
+      </div>
+
+      <h4 style="margin:14px 0 8px; font-size:0.9rem; color:var(--muted);">Endpoint Templates (use <code>{baseUrl}</code>, <code>{page}</code>, <code>{category}</code>, <code>{country}</code>, <code>{query}</code>, <code>{slug}</code>)</h4>
+      <div class="grid">
+        <div>
+          <label>Home URL</label>
+          <input id="eHome" placeholder="{baseUrl}/list?page={page}" />
+        </div>
+        <div>
+          <label>Category / Genre URL</label>
+          <input id="eCategory" placeholder="{baseUrl}/genre/{category}?page={page}" />
+        </div>
+        <div>
+          <label>Search URL</label>
+          <input id="eSearch" placeholder="{baseUrl}/search?q={query}&page={page}" />
+        </div>
+        <div>
+          <label>Detail URL</label>
+          <input id="eDetail" placeholder="{baseUrl}/movie/{slug}" />
+        </div>
+        <div>
+          <label>List URL override (optional)</label>
+          <input id="eList" placeholder="{baseUrl}/list/{category}?page={page}" />
+        </div>
+        <div>
+          <label>List Slugs (comma-separated, e.g. phim-le,phim-bo)</label>
+          <input id="eListSlugs" placeholder="movies,series,animation" />
+        </div>
+        <div>
+          <label>Country URL (optional)</label>
+          <input id="eCountry" placeholder="{baseUrl}/country/{country}?page={page}" />
+        </div>
+        <div>
+          <label>Country Slugs (comma-separated, optional)</label>
+          <input id="eCountrySlugs" placeholder="us,kr,jp,vn" />
+        </div>
+      </div>
+
+      <details>
+        <summary>Advanced Field Mappings (comma-separated dot paths — defaults work for most APIs)</summary>
+        <div class="grid">
+          <div><label>List Items Path</label><input id="mListItems" placeholder="data.items,items,results,movies,data" /></div>
+          <div><label>Image Domain Path</label><input id="mImageDomain" placeholder="data.APP_DOMAIN_CDN_IMAGE,imageBaseUrl" /></div>
+          <div><label>Detail Movie Path</label><input id="mDetailMovie" placeholder="data.item,movie,item,data" /></div>
+          <div><label>Detail Episodes Path</label><input id="mDetailEps" placeholder="data.item.episodes,data.episodes,episodes" /></div>
+          <div><label>Title Path</label><input id="mTitle" placeholder="name,title" /></div>
+          <div><label>Slug Path</label><input id="mSlug" placeholder="slug,id" /></div>
+          <div><label>Thumbnail Path</label><input id="mThumb" placeholder="poster_url,thumb_url,thumbnail" /></div>
+          <div><label>Stream URL Path</label><input id="mStream" placeholder="link_m3u8,stream_url,url,m3u8" /></div>
+        </div>
+      </details>
+
+      <div class="row" style="margin-top:12px;">
+        <button id="saveSourceBtn">Save Source</button>
+        <button id="testSourceBtn" class="sec">Test Connection</button>
+        <button id="resetFormBtn" class="sec">Reset</button>
+      </div>
+      <div id="testResultBox" style="margin-top:10px;"></div>
+    </div>
+
+    <div id="jsonPanel" style="display:none;">
+      <label>Paste JSON SourceConfig (single object, array, or { "sources": [...] })</label>
+      <textarea id="bulkJson"></textarea>
+      <div class="row" style="margin-top:10px;">
+        <button id="importJsonBtn">Import JSON</button>
+        <button id="exportJsonBtn" class="sec">Load Current Export</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="row" style="justify-content:space-between;">
+      <strong>Injected Sources (<span id="sourceCount">0</span>)</strong>
+      <button id="refreshListBtn" class="sec">Refresh</button>
+    </div>
+    <div id="sourcesList"></div>
+  </div>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+let token = localStorage.getItem('kv_scraper_token') || '';
+if (location.hash.startsWith('#token=')) {
+  token = decodeURIComponent(location.hash.slice(7));
+  localStorage.setItem('kv_scraper_token', token);
+  history.replaceState(null, '', location.pathname + location.search);
+}
+$('tokenInput').value = token;
+$('addonUrlDisplay').value = location.origin;
+
+function showMsg(text, ok=true) {
+  $('statusBox').innerHTML = `<div class="msg ${ok?'ok':'err'}">${esc(text)}</div>`;
+}
+function esc(s) {
+  return String(s||'').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+async function api(path, opts={}) {
+  const headers = {'Content-Type':'application/json', ...(opts.headers||{})};
+  if (token) headers['Authorization'] = 'Bearer ' + token;
+  const res = await fetch(path, {...opts, headers});
+  const txt = await res.text();
+  let data = {};
+  try { data = JSON.parse(txt); } catch { data = {error: txt}; }
+  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  return data;
+}
+function splitCsv(v) { return v.split(',').map(s=>s.trim()).filter(Boolean); }
+function readForm() {
+  const fields = {};
+  [['mListItems','listItemsPath'],['mImageDomain','imageDomainPath'],['mDetailMovie','detailMoviePath'],['mDetailEps','detailEpisodesPath'],
+   ['mTitle','title'],['mSlug','slug'],['mThumb','thumbnail'],['mStream','episodeStream']].forEach(([el,key])=>{
+    const val = $(el).value.trim(); if (val) fields[key] = val;
+  });
+  return {
+    id: $('fId').value.trim(),
+    name: $('fName').value.trim(),
+    enabled: true,
+    baseUrl: $('fBaseUrl').value.trim(),
+    imageBaseUrl: $('fImageBase').value.trim(),
+    mirrors: splitCsv($('fMirrors').value),
+    timeoutSeconds: parseInt($('fTimeout').value || '15', 10),
+    endpoints: {
+      homeUrl: $('eHome').value.trim(),
+      categoryUrl: $('eCategory').value.trim(),
+      searchUrl: $('eSearch').value.trim(),
+      detailUrl: $('eDetail').value.trim(),
+      listUrl: $('eList').value.trim(),
+      listSlugs: splitCsv($('eListSlugs').value),
+      countryUrl: $('eCountry').value.trim(),
+      countrySlugs: splitCsv($('eCountrySlugs').value),
+    },
+    fields
+  };
+}
+function fillForm(s) {
+  $('fId').value = s.id||''; $('fName').value = s.name||''; $('fBaseUrl').value = s.baseUrl||'';
+  $('fImageBase').value = s.imageBaseUrl||''; $('fMirrors').value = (s.mirrors||[]).join(', ');
+  $('fTimeout').value = s.timeoutSeconds || 15;
+  const ep = s.endpoints || {};
+  $('eHome').value = ep.homeUrl||''; $('eCategory').value = ep.categoryUrl||'';
+  $('eSearch').value = ep.searchUrl||''; $('eDetail').value = ep.detailUrl||'';
+  $('eList').value = ep.listUrl||''; $('eListSlugs').value = (ep.listSlugs||[]).join(', ');
+  $('eCountry').value = ep.countryUrl||''; $('eCountrySlugs').value = (ep.countrySlugs||[]).join(', ');
+  const f = s.fields || {};
+  $('mListItems').value = f.listItemsPath||''; $('mImageDomain').value = f.imageDomainPath||'';
+  $('mDetailMovie').value = f.detailMoviePath||''; $('mDetailEps').value = f.detailEpisodesPath||'';
+  $('mTitle').value = f.title||''; $('mSlug').value = f.slug||'';
+  $('mThumb').value = f.thumbnail||''; $('mStream').value = f.episodeStream||'';
+  $('tabFormBtn').click();
+  window.scrollTo({top:0, behavior:'smooth'});
+}
+async function loadSources() {
+  try {
+    const health = await fetch('/api/health').then(r=>r.json());
+    $('authBadge').textContent = health.authRequired ? (token ? 'Unlocked' : 'Token Required') : 'Open';
+    $('authBadge').className = 'pill ' + ((!health.authRequired || token) ? 'ok' : '');
+    const data = await api('/api/sources');
+    const list = data.sources || [];
+    $('sourceCount').textContent = list.length;
+    $('sourcesList').innerHTML = list.length ? list.map(s => `
+      <div class="src-card">
+        <div class="row" style="justify-content:space-between;">
+          <div>
+            <strong>${esc(s.name)}</strong> <span class="pill">${esc(s.id)}</span>
+            <span class="pill ${s.enabled?'ok':''}">${s.enabled?'Enabled':'Disabled'}</span>
+            <div style="font-size:0.82rem; color:var(--muted); margin-top:4px;">${esc(s.baseUrl)}</div>
+          </div>
+          <div class="row">
+            <button class="sec" onclick='toggleSource("${esc(s.id)}", ${!s.enabled})'>${s.enabled?'Disable':'Enable'}</button>
+            <button class="sec" onclick='editSource("${esc(s.id)}")'>Edit</button>
+            <button class="danger" onclick='deleteSource("${esc(s.id)}")'>Delete</button>
+          </div>
+        </div>
+      </div>
+    `).join('') : '<div style="color:var(--muted); padding:14px 0;">No external sources injected yet. Add one above or click Load Legal Demo.</div>';
+    window._sources = list;
+  } catch (e) {
+    $('sourcesList').innerHTML = `<div class="msg err" style="margin-top:10px;">${esc(e.message)}</div>`;
+  }
+}
+window.toggleSource = async (id, enabled) => {
+  try { await api('/api/sources/' + encodeURIComponent(id), {method:'PATCH', body: JSON.stringify({enabled})}); loadSources(); }
+  catch (e) { showMsg(e.message, false); }
+};
+window.editSource = (id) => {
+  const s = (window._sources||[]).find(x=>x.id===id); if (s) fillForm(s);
+};
+window.deleteSource = async (id) => {
+  try { await api('/api/sources/' + encodeURIComponent(id), {method:'DELETE'}); showMsg('Source deleted.'); loadSources(); }
+  catch (e) { showMsg(e.message, false); }
+};
+
+$('saveTokenBtn').onclick = () => { token = $('tokenInput').value.trim(); localStorage.setItem('kv_scraper_token', token); loadSources(); };
+$('copyAddonBtn').onclick = () => { navigator.clipboard.writeText(location.origin); showMsg('Copied ' + location.origin); };
+$('loadDemoBtn').onclick = async () => {
+  try { const r = await api('/api/sources/demo', {method:'POST'}); showMsg(`Loaded ${r.imported} legal demo sources.`); loadSources(); }
+  catch (e) { showMsg(e.message, false); }
+};
+$('saveSourceBtn').onclick = async () => {
+  try { const r = await api('/api/sources', {method:'POST', body: JSON.stringify(readForm())}); showMsg(`Saved source "${r.name}" (${r.id}).`); loadSources(); }
+  catch (e) { showMsg(e.message, false); }
+};
+$('testSourceBtn').onclick = async () => {
+  $('testResultBox').innerHTML = '<span style="color:var(--muted)">Testing endpoints...</span>';
+  try {
+    const r = await api('/api/sources/test', {method:'POST', body: JSON.stringify(readForm())});
+    $('testResultBox').innerHTML = `<div class="msg ok">OK: parsed ${r.itemCount} items. Sample: ${esc((r.sampleTitles||[]).join(', '))}. First detail episodes: ${r.episodeCount} (${esc((r.servers||[]).join(', '))})</div>`;
+  } catch (e) {
+    $('testResultBox').innerHTML = `<div class="msg err">${esc(e.message)}</div>`;
+  }
+};
+$('resetFormBtn').onclick = () => fillForm({});
+$('refreshListBtn').onclick = loadSources;
+$('tabFormBtn').onclick = () => { $('formPanel').style.display='block'; $('jsonPanel').style.display='none'; };
+$('tabJsonBtn').onclick = () => { $('formPanel').style.display='none'; $('jsonPanel').style.display='block'; };
+$('exportJsonBtn').onclick = async () => {
+  try { const d = await api('/api/sources/export'); $('bulkJson').value = JSON.stringify(d.sources || [], null, 2); }
+  catch (e) { showMsg(e.message, false); }
+};
+$('importJsonBtn').onclick = async () => {
+  try {
+    const body = JSON.parse($('bulkJson').value);
+    const r = await api('/api/sources/import', {method:'POST', body: JSON.stringify(body)});
+    showMsg(`Imported ${r.imported} source(s).`);
+    loadSources();
+  } catch (e) { showMsg(e.message, false); }
+};
+
+loadSources();
+</script>
+</body>
+</html>
