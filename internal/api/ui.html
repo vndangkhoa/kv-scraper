@@ -74,6 +74,13 @@
     }
     .toggle.on::after { transform: translateX(20px); }
     code { background: #0b0d12; padding: 2px 6px; border-radius: 4px; font-size: 0.85em; }
+    pre {
+      background: #0b0d12; border: 1px solid var(--border); border-radius: 8px;
+      padding: 12px; font-family: ui-monospace, monospace; font-size: 0.8rem;
+      overflow-x: auto; color: #e5e7eb; margin: 10px 0 0; line-height: 1.4;
+    }
+    .guide-list { margin: 8px 0 10px 18px; padding: 0; font-size: 0.86rem; color: var(--muted); }
+    .guide-list li { margin-bottom: 6px; }
   </style>
 </head>
 <body>
@@ -127,7 +134,7 @@
       <span id="syncTokenBadge" class="pill">No Repo Token</span>
     </div>
     <div class="row">
-      <input id="syncUrl" placeholder="owner/repo (e.g. alice/my-sources) or https://.../sources.json" style="flex:1; min-width:240px;" />
+      <input id="syncUrl" placeholder="owner/repo (e.g. your-username/my-scraper-sources, gh:user/repo) or raw JSON URL" style="flex:1; min-width:240px;" />
       <button id="saveAndSyncBtn">Save &amp; Sync</button>
     </div>
     <div id="syncStatusLine" style="margin-top:8px; font-size:0.83rem; color:var(--muted);"></div>
@@ -211,6 +218,29 @@
           <button id="importJsonBtn">Import JSON</button>
           <button id="exportJsonBtn" class="sec">Load Current Export</button>
         </div>
+      </div>
+    </details>
+  </div>
+
+  <div class="card">
+    <details id="guideDetails">
+      <summary>Setup Guide &amp; JSON Template (How to Create Your Own sources.json)</summary>
+      <div style="margin-top:12px;">
+        <ol class="guide-list">
+          <li><strong>Option A — Remote Git Repo:</strong> Create a repo (e.g. <code>your-username/my-scraper-sources</code> on GitHub or Forgejo) with a <code>sources.json</code> array at the root, then paste <code>gh:your-username/my-scraper-sources</code>, <code>fj:your-username/my-scraper-sources</code>, or a raw HTTPS URL into <em>Remote Git Sync</em> above. For private repos, add a read-only token in <em>Sync Options</em>.</li>
+          <li><strong>Option B — Direct JSON / Demo:</strong> Load the JSON template below into the Bulk JSON editor (or click <em>Load Legal Demo (2 Mirrors)</em> to test built-in Creative Commons feeds).</li>
+          <li><strong>Connect KV-Netflix:</strong> Verify green <em>Healthy</em> badges above, then copy the <em>Short Inject Link</em> and paste it into <strong>KV-Netflix → Sources (<code>/extensions</code>)</strong>.</li>
+        </ol>
+        <div style="font-size:0.82rem; color:var(--muted); margin-bottom:8px;">
+          <strong>Endpoint placeholders:</strong>
+          <code>{baseUrl}</code> <code>{page}</code> <code>{category}</code> <code>{country}</code> <code>{query}</code> <code>{slug}</code>
+          <span style="margin-left:8px;"><strong>Dot-path tip:</strong> Optional <code>fields</code> keys accept comma-separated fallbacks (e.g. <code>link_m3u8,stream_url,url</code>).</span>
+        </div>
+        <div class="row">
+          <button id="copyTemplateBtn" class="sec">Copy JSON Template</button>
+          <button id="useTemplateBtn">Load Template into Bulk JSON Editor</button>
+        </div>
+        <pre id="templateJsonPre"></pre>
       </div>
     </details>
   </div>
@@ -464,6 +494,69 @@ $('importJsonBtn').onclick = async () => {
     showMsg(`Imported ${r.imported} source(s).`);
     loadSources(true);
   } catch (e) { showMsg(e.message, false); }
+};
+
+const TEMPLATE_JSON = JSON.stringify([
+  {
+    id: 'example-primary',
+    name: 'Example REST Source',
+    enabled: true,
+    baseUrl: 'https://api.example.com',
+    mirrors: ['https://api.example.com', 'https://mirror.example.com'],
+    imageBaseUrl: 'https://cdn.example.com',
+    timeoutSeconds: 15,
+    endpoints: {
+      homeUrl: '{baseUrl}/v1/api/list/latest?page={page}',
+      listUrl: '{baseUrl}/v1/api/list/{category}?page={page}',
+      listSlugs: ['movies', 'series', 'animation'],
+      countryUrl: '{baseUrl}/v1/api/country/{country}?page={page}',
+      countrySlugs: ['us', 'kr', 'jp'],
+      categoryUrl: '{baseUrl}/v1/api/genre/{category}?page={page}',
+      searchUrl: '{baseUrl}/v1/api/search?keyword={query}&page={page}',
+      detailUrl: '{baseUrl}/v1/api/movie/{slug}',
+      genresUrl: '{baseUrl}/v1/api/genres',
+      countriesUrl: '{baseUrl}/v1/api/countries'
+    }
+  },
+  {
+    id: 'example-custom-fields',
+    name: 'Custom JSON Schema Source',
+    enabled: true,
+    baseUrl: 'https://feed.example.org/api',
+    mirrors: [],
+    imageBaseUrl: '',
+    headers: { 'User-Agent': 'Mozilla/5.0' },
+    timeoutSeconds: 15,
+    endpoints: {
+      homeUrl: '{baseUrl}/movies?page={page}',
+      categoryUrl: '{baseUrl}/genres/{category}?page={page}',
+      searchUrl: '{baseUrl}/search?q={query}&page={page}',
+      detailUrl: '{baseUrl}/movies/{slug}'
+    },
+    fields: {
+      listItemsPath: 'payload.results,results,items',
+      detailMoviePath: 'payload.movie,movie,data',
+      detailEpisodesPath: 'payload.servers,episodes',
+      title: 'title,name',
+      slug: 'slug,id',
+      thumbnail: 'posterUrl,thumbnail,thumb_url',
+      serverName: 'server_name,label',
+      serverItems: 'server_data,episodes',
+      episodeStream: 'link_m3u8,streamUrl,url'
+    }
+  }
+], null, 2);
+$('templateJsonPre').textContent = TEMPLATE_JSON;
+$('copyTemplateBtn').onclick = () => {
+  navigator.clipboard.writeText(TEMPLATE_JSON);
+  showMsg('Copied JSON template to clipboard.');
+};
+$('useTemplateBtn').onclick = () => {
+  $('editorDetails').open = true;
+  $('tabJsonBtn').click();
+  $('bulkJson').value = TEMPLATE_JSON;
+  $('editorDetails').scrollIntoView({behavior:'smooth'});
+  showMsg('Loaded JSON template into Bulk JSON Editor. Replace example URLs before importing.');
 };
 
 loadSyncStatus();

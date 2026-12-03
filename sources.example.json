@@ -1,0 +1,64 @@
+[
+  {
+    "id": "example-primary",
+    "name": "Example REST Source",
+    "enabled": true,
+    "baseUrl": "https://api.example.com",
+    "mirrors": [
+      "https://api.example.com",
+      "https://mirror.example.com"
+    ],
+    "imageBaseUrl": "https://cdn.example.com",
+    "timeoutSeconds": 15,
+    "endpoints": {
+      "homeUrl": "{baseUrl}/v1/api/list/latest?page={page}",
+      "listUrl": "{baseUrl}/v1/api/list/{category}?page={page}",
+      "listSlugs": [
+        "movies",
+        "series",
+        "animation"
+      ],
+      "countryUrl": "{baseUrl}/v1/api/country/{country}?page={page}",
+      "countrySlugs": [
+        "us",
+        "kr",
+        "jp"
+      ],
+      "categoryUrl": "{baseUrl}/v1/api/genre/{category}?page={page}",
+      "searchUrl": "{baseUrl}/v1/api/search?keyword={query}&page={page}",
+      "detailUrl": "{baseUrl}/v1/api/movie/{slug}",
+      "genresUrl": "{baseUrl}/v1/api/genres",
+      "countriesUrl": "{baseUrl}/v1/api/countries"
+    }
+  },
+  {
+    "id": "example-custom-fields",
+    "name": "Custom JSON Schema Source",
+    "enabled": true,
+    "baseUrl": "https://feed.example.org/api",
+    "mirrors": [],
+    "imageBaseUrl": "",
+    "headers": {
+      "User-Agent": "Mozilla/5.0",
+      "Referer": "https://feed.example.org/"
+    },
+    "timeoutSeconds": 15,
+    "endpoints": {
+      "homeUrl": "{baseUrl}/movies?page={page}",
+      "categoryUrl": "{baseUrl}/genres/{category}?page={page}",
+      "searchUrl": "{baseUrl}/search?q={query}&page={page}",
+      "detailUrl": "{baseUrl}/movies/{slug}"
+    },
+    "fields": {
+      "listItemsPath": "payload.results,results,items",
+      "detailMoviePath": "payload.movie,movie,data",
+      "detailEpisodesPath": "payload.servers,episodes",
+      "title": "title,name",
+      "slug": "slug,id",
+      "thumbnail": "posterUrl,thumbnail,thumb_url",
+      "serverName": "server_name,label",
+      "serverItems": "server_data,episodes",
+      "episodeStream": "link_m3u8,streamUrl,url"
+    }
+  }
+]
