@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"kv-scraper/internal/demo"
@@ -13,7 +14,8 @@ import (
 )
 
 func TestAPI_AdminAuthDemoAndMultiDetail(t *testing.T) {
-	store, err := engine.NewStore(t.TempDir())
+	dir := t.TempDir()
+	store, err := engine.NewStore(dir)
 	if err != nil {
 		t.Fatalf("NewStore: %v", err)
 	}
@@ -26,7 +28,11 @@ func TestAPI_AdminAuthDemoAndMultiDetail(t *testing.T) {
 	defer ts.Close()
 
 	eng = engine.NewScraperEngine(store, true, ts.URL)
-	RegisterHandlers(mux, eng, "secret-token", ts.URL)
+	syncMgr, err := engine.NewSyncManager(dir, eng, true)
+	if err != nil {
+		t.Fatalf("NewSyncManager: %v", err)
+	}
+	RegisterHandlers(mux, eng, syncMgr, "secret-token", ts.URL)
 
 	// Unauthenticated POST to /api/sources/demo must be rejected.
 	resp, err := http.Post(ts.URL+"/api/sources/demo", "application/json", nil)
@@ -88,5 +94,29 @@ func TestAPI_AdminAuthDemoAndMultiDetail(t *testing.T) {
 	_ = badResp.Body.Close()
 	if badResp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("expected 400 on invalid source config, got %d", badResp.StatusCode)
+	}
+
+	// Verify /api/sync redacts saved private repo token cleanly.
+	_, err = syncMgr.UpdateConfig(engine.SyncUpdateInput{
+		URL:   "https://git.example.org/alice/kv-scraper-sources",
+		Token: "super-private-token",
+	})
+	if err != nil {
+		t.Fatalf("UpdateConfig: %v", err)
+	}
+	syncReq, _ := http.NewRequest(http.MethodGet, ts.URL+"/api/sync", nil)
+	syncReq.Header.Set("Authorization", "Bearer secret-token")
+	syncResp, err := http.DefaultClient.Do(syncReq)
+	if err != nil {
+		t.Fatalf("get sync: %v", err)
+	}
+	defer syncResp.Body.Close()
+	if syncResp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 on GET /api/sync, got %d", syncResp.StatusCode)
+	}
+	var rawBuf bytes.Buffer
+	_, _ = rawBuf.ReadFrom(syncResp.Body)
+	if strings.Contains(rawBuf.String(), "super-private-token") || !strings.Contains(rawBuf.String(), `"hasToken":true`) {
+		t.Fatalf("expected redacted sync status with hasToken:true, got %s", rawBuf.String())
 	}
 }

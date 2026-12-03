@@ -30,7 +30,7 @@
     .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
     .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
     label { display: block; font-size: 0.78rem; color: var(--muted); margin-bottom: 4px; }
-    input, textarea {
+    input, textarea, select {
       width: 100%; background: #0b0d12; color: var(--text);
       border: 1px solid var(--border); border-radius: 8px;
       padding: 8px 10px; font-size: 0.9rem; font-family: inherit;
@@ -91,6 +91,40 @@
   </div>
 
   <div id="statusBox"></div>
+
+  <div class="card">
+    <div class="row" style="justify-content:space-between; margin-bottom:10px;">
+      <strong>Remote URL Sync (Forgejo / GitHub)</strong>
+      <span id="syncTokenBadge" class="pill">No Repo Token</span>
+    </div>
+    <div class="grid">
+      <div style="grid-column: 1 / -1;">
+        <label>Remote Sources Repo or JSON URL (e.g. <code>https://git.khoavo.myds.me/vndangkhoa/kv-scraper-sources</code>)</label>
+        <input id="syncUrl" placeholder="https://git.khoavo.myds.me/owner/repo" />
+      </div>
+      <div>
+        <label>Read Token (for private Forgejo/GitHub repos, stored server-side)</label>
+        <input id="syncToken" type="password" placeholder="Leave blank to keep existing saved token" />
+      </div>
+      <div>
+        <label>Sync Mode</label>
+        <select id="syncMode">
+          <option value="replace">replace (mirror remote JSON)</option>
+          <option value="merge">merge (upsert by source ID)</option>
+        </select>
+      </div>
+      <div>
+        <label>Auto-Sync Interval (minutes, 0 = manual)</label>
+        <input id="syncInterval" type="number" min="0" value="0" />
+      </div>
+    </div>
+    <div class="row" style="margin-top:12px;">
+      <button id="saveAndSyncBtn">Save &amp; Sync Now</button>
+      <button id="syncNowBtn" class="sec">Sync Now</button>
+      <button id="clearSyncTokenBtn" class="sec">Clear Saved Token</button>
+    </div>
+    <div id="syncStatusLine" style="margin-top:10px; font-size:0.84rem; color:var(--muted);"></div>
+  </div>
 
   <div class="card">
     <div class="row" style="justify-content:space-between; margin-bottom:10px;">
@@ -307,6 +341,22 @@ async function loadSources() {
     $('sourcesList').innerHTML = `<div class="msg err" style="margin-top:10px;">${esc(e.message)}</div>`;
   }
 }
+async function loadSyncStatus() {
+  try {
+    const st = await api('/api/sync');
+    $('syncUrl').value = st.url || '';
+    $('syncMode').value = st.mode || 'replace';
+    $('syncInterval').value = st.autoSyncMinutes || 0;
+    $('syncTokenBadge').textContent = st.hasToken ? 'Token Saved' : 'No Repo Token';
+    $('syncTokenBadge').className = 'pill ' + (st.hasToken ? 'ok' : '');
+    let line = st.lastSyncAt ? `Last sync: ${new Date(st.lastSyncAt).toLocaleString()} — applied ${st.lastSyncCount || 0} source(s).` : 'Not synced yet.';
+    if (st.lastSyncError) line += ` Error: ${st.lastSyncError}`;
+    $('syncStatusLine').textContent = line;
+    $('syncStatusLine').style.color = st.lastSyncError ? '#fca5a5' : 'var(--muted)';
+  } catch (e) {
+    $('syncStatusLine').textContent = e.message;
+  }
+}
 window.toggleSource = async (id, enabled) => {
   try { await api('/api/sources/' + encodeURIComponent(id), {method:'PATCH', body: JSON.stringify({enabled})}); loadSources(); }
   catch (e) { showMsg(e.message, false); }
@@ -319,7 +369,48 @@ window.deleteSource = async (id) => {
   catch (e) { showMsg(e.message, false); }
 };
 
-$('saveTokenBtn').onclick = () => { token = $('tokenInput').value.trim(); localStorage.setItem('kv_scraper_token', token); loadSources(); };
+$('saveTokenBtn').onclick = () => { token = $('tokenInput').value.trim(); localStorage.setItem('kv_scraper_token', token); loadSyncStatus(); loadSources(); };
+$('saveAndSyncBtn').onclick = async () => {
+  try {
+    const r = await api('/api/sync', {
+      method: 'POST',
+      body: JSON.stringify({
+        url: $('syncUrl').value.trim(),
+        token: $('syncToken').value.trim(),
+        mode: $('syncMode').value,
+        autoSyncMinutes: parseInt($('syncInterval').value || '0', 10)
+      })
+    });
+    $('syncToken').value = '';
+    showMsg(`Synced cleanly (${r.imported} source(s) applied).`);
+    loadSyncStatus();
+    loadSources();
+  } catch (e) { showMsg(e.message, false); loadSyncStatus(); }
+};
+$('syncNowBtn').onclick = async () => {
+  try {
+    const r = await api('/api/sync', {method: 'POST', body: JSON.stringify({})});
+    showMsg(`Synced cleanly (${r.imported} source(s) applied).`);
+    loadSyncStatus();
+    loadSources();
+  } catch (e) { showMsg(e.message, false); loadSyncStatus(); }
+};
+$('clearSyncTokenBtn').onclick = async () => {
+  try {
+    await api('/api/sync', {
+      method: 'PUT',
+      body: JSON.stringify({
+        url: $('syncUrl').value.trim(),
+        clearToken: true,
+        mode: $('syncMode').value,
+        autoSyncMinutes: parseInt($('syncInterval').value || '0', 10)
+      })
+    });
+    $('syncToken').value = '';
+    showMsg('Cleared saved repo token.');
+    loadSyncStatus();
+  } catch (e) { showMsg(e.message, false); }
+};
 $('copyAddonBtn').onclick = () => { navigator.clipboard.writeText(location.origin); showMsg('Copied ' + location.origin); };
 $('loadDemoBtn').onclick = async () => {
   try { const r = await api('/api/sources/demo', {method:'POST'}); showMsg(`Loaded ${r.imported} legal demo sources.`); loadSources(); }
@@ -355,6 +446,7 @@ $('importJsonBtn').onclick = async () => {
   } catch (e) { showMsg(e.message, false); }
 };
 
+loadSyncStatus();
 loadSources();
 </script>
 </body>

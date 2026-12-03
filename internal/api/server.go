@@ -16,7 +16,7 @@ import (
 //go:embed ui.html
 var uiHTML []byte
 
-func RegisterHandlers(mux *http.ServeMux, eng *engine.ScraperEngine, adminToken, selfBaseURL string) {
+func RegisterHandlers(mux *http.ServeMux, eng *engine.ScraperEngine, syncMgr *engine.SyncManager, adminToken, selfBaseURL string) {
 	requireAdmin := func(next http.HandlerFunc) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
 			if adminToken == "" {
@@ -129,7 +129,67 @@ func RegisterHandlers(mux *http.ServeMux, eng *engine.ScraperEngine, adminToken,
 		writeJSON(w, http.StatusOK, eng.FetchCountries(r.Context()))
 	})
 
-	// ── Admin Endpoints for User-Injected Source Links ──
+	// ── Admin Endpoints for User-Injected Source Links & Remote Sync ──
+
+	mux.HandleFunc("/api/sync", requireAdmin(func(w http.ResponseWriter, r *http.Request) {
+		if syncMgr == nil {
+			writeJSONError(w, http.StatusServiceUnavailable, "sync manager not initialized")
+			return
+		}
+		switch r.Method {
+		case http.MethodGet:
+			writeJSON(w, http.StatusOK, syncMgr.Status())
+		case http.MethodPut:
+			var req engine.SyncUpdateInput
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				writeJSONError(w, http.StatusBadRequest, "invalid json: "+err.Error())
+				return
+			}
+			st, err := syncMgr.UpdateConfig(req)
+			if err != nil {
+				writeJSONError(w, http.StatusBadRequest, err.Error())
+				return
+			}
+			writeJSON(w, http.StatusOK, st)
+		case http.MethodPost:
+			var req struct {
+				URL             string `json:"url,omitempty"`
+				Token           string `json:"token,omitempty"`
+				ClearToken      bool   `json:"clearToken,omitempty"`
+				AutoSyncMinutes int    `json:"autoSyncMinutes,omitempty"`
+				Mode            string `json:"mode,omitempty"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			if strings.TrimSpace(req.URL) != "" {
+				if _, err := syncMgr.UpdateConfig(engine.SyncUpdateInput{
+					URL:             req.URL,
+					Token:           req.Token,
+					ClearToken:      req.ClearToken,
+					AutoSyncMinutes: req.AutoSyncMinutes,
+					Mode:            req.Mode,
+				}); err != nil {
+					writeJSONError(w, http.StatusBadRequest, err.Error())
+					return
+				}
+			}
+			st, imported, err := syncMgr.FetchAndApply(r.Context(), req.URL, req.Token, req.Mode)
+			if err != nil {
+				writeJSON(w, http.StatusBadGateway, map[string]any{
+					"ok":     false,
+					"error":  err.Error(),
+					"status": st,
+				})
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]any{
+				"ok":       true,
+				"imported": imported,
+				"status":   st,
+			})
+		default:
+			writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
+		}
+	}))
 
 	mux.HandleFunc("/api/sources", requireAdmin(func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method {

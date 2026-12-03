@@ -28,10 +28,19 @@ func main() {
 	}
 
 	eng := engine.NewScraperEngine(store, allowLocal, selfBaseURL)
+	syncMgr, err := engine.NewSyncManager(dataDir, eng, allowLocal)
+	if err != nil {
+		log.Fatalf("init sync manager failed: %v", err)
+	}
+	syncMgr.SeedDefaultIfEmpty(context.Background(), os.Getenv("SOURCES_URL"), os.Getenv("SOURCES_TOKEN"))
+
+	syncCtx, syncCancel := context.WithCancel(context.Background())
+	defer syncCancel()
+	syncMgr.StartAutoSync(syncCtx)
 
 	mux := http.NewServeMux()
 	demo.RegisterDemoRoutes(mux)
-	api.RegisterHandlers(mux, eng, adminToken, selfBaseURL)
+	api.RegisterHandlers(mux, eng, syncMgr, adminToken, selfBaseURL)
 
 	srv := &http.Server{
 		Addr:         ":" + port,

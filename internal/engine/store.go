@@ -165,6 +165,33 @@ func (s *Store) Import(items []model.SourceConfig) ([]model.SourceConfig, error)
 	return imported, nil
 }
 
+func (s *Store) ReplaceAll(items []model.SourceConfig) ([]model.SourceConfig, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	seen := make(map[string]bool)
+	next := make([]model.SourceConfig, 0, len(items))
+	for _, raw := range items {
+		src := normalizeSourceConfig(raw)
+		if src.ID == "" {
+			src.ID = generateSourceID(src.Name)
+		}
+		if seen[src.ID] {
+			continue
+		}
+		seen[src.ID] = true
+		src.UpdatedAt = time.Now().UTC()
+		next = append(next, src)
+	}
+	s.sources = next
+	if err := s.saveLocked(); err != nil {
+		return nil, err
+	}
+	out := make([]model.SourceConfig, len(next))
+	copy(out, next)
+	return out, nil
+}
+
 func (s *Store) SetEnabled(id string, enabled bool) (model.SourceConfig, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

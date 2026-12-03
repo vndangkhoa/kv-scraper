@@ -148,6 +148,28 @@ type TestReport struct {
 	Error        string   `json:"error,omitempty"`
 }
 
+// SyncConfig persists remote repository sync settings (sync.json) including any private token.
+type SyncConfig struct {
+	URL             string    `json:"url"`
+	Token           string    `json:"token,omitempty"`
+	AutoSyncMinutes int       `json:"autoSyncMinutes,omitempty"`
+	Mode            string    `json:"mode,omitempty"`
+	LastSyncAt      time.Time `json:"lastSyncAt,omitempty"`
+	LastSyncError   string    `json:"lastSyncError,omitempty"`
+	LastSyncCount   int       `json:"lastSyncCount,omitempty"`
+}
+
+// SyncStatus is returned to API/UI clients with the raw token redacted.
+type SyncStatus struct {
+	URL             string    `json:"url"`
+	HasToken        bool      `json:"hasToken"`
+	AutoSyncMinutes int       `json:"autoSyncMinutes"`
+	Mode            string    `json:"mode"`
+	LastSyncAt      time.Time `json:"lastSyncAt,omitempty"`
+	LastSyncError   string    `json:"lastSyncError,omitempty"`
+	LastSyncCount   int       `json:"lastSyncCount"`
+}
+
 // DefaultFieldMapping returns standard fallback dot-paths covering common REST JSON movie APIs.
 func DefaultFieldMapping() FieldMapping {
 	return FieldMapping{
